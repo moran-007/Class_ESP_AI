@@ -85,15 +85,19 @@ class QuickExamplesTests(unittest.TestCase):
                     runpy.run_path(str(QUICK / filename), run_name="__main__")
                 operations = [request["op"] for request in wire.requests]
                 self.assertIn(operation, operations)
-                self.assertEqual(operations[-1], "session.close")
+                if filename == "01_device_info.py":
+                    self.assertNotIn("session.open", operations)
+                else:
+                    self.assertEqual(operations[-1], "session.close")
+                    self.assertEqual(operations.count("session.open"), 1)
                 self.assertIsNotNone(wire.process.returncode)
-                self.assertEqual(operations.count("session.open"), 1)
                 if filename == "02_rgb.py":
                     self.assertEqual([r["args"] for r in wire.requests if r["op"] == "led.set"], [
-                        {"red": 16, "green": 0, "blue": 0},
-                        {"red": 0, "green": 16, "blue": 0},
+                        {"red": 16, "green": 16, "blue": 0},
+                        {"red": 18, "green": 28, "blue": 32},
                         {"red": 0, "green": 0, "blue": 16},
                     ])
+                    self.assertIn("led.off", operations)
                 if filename == "07_servo.py":
                     self.assertLess(operations.index("config.apply"), operations.index("maintenance.exit"))
                     self.assertLess(operations.index("maintenance.exit"), operations.index("servo.move"))

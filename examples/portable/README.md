@@ -1,22 +1,22 @@
 # 可复制到其他电脑的SDK示例
 
-实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
+实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
-这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力。0.6屏幕固化/清除的历史实机确认与0.7本轮验证分开记录在verification。新包尚未发布GitHub附件。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。
+这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。SDK0.11.0由阿里云下载页分发，GitHub历史附件仍保留旧版本。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。
 
-有完整工程时只运行一次 [项目安装入口](../../安装Python环境.cmd)，用根目录 `.venv` 运行所有示例，不用再装 wheel。只带走几个 `.py` 时，在目标电脑的同一 Python 环境里安装一次相应 SDK wheel；带图片/Turtle 时一次安装该 wheel 的 `[drawing]` 并使用带 Tcl/Tk 的 Python。详见 [跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
+有完整工程时只运行一次 [项目安装入口](https://github.com/moran-007/Class_ESP_AI/blob/main/安装Python环境.cmd)，用根目录 `.venv` 运行所有示例，不用再装 wheel。只带走几个 `.py` 时，在目标电脑的同一 Python 环境里安装一次相应 SDK wheel；带图片/Turtle 时一次安装该 wheel 的 `[drawing]` 并使用带 Tcl/Tk 的 Python。详见 [跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
 
 | 文件 | 所需外设/行为 |
 |---|---|
 | 01_info.py | 只需USB，打印当前固件能力和引脚分类 |
 | 02_audio_record.py | INMP441，录 3 秒后保存 recording.wav 及电平统计。SDK 0.9.0 可设置 BUTTON_PIN 按住录音。 |
 | 03_audio_tone.py | MAX98357A+扬声器，播放1秒低幅440Hz测试音 |
-| 04_audio_echo.py | 两个模块共享时钟，先记录3秒再播放，半双工 |
+| 04_audio_echo.py | 两个模块共享时钟；5秒准备，一声提示音后录8秒，两声提示音后回放；保存原始WAV与限峰值增益副本，半双工 |
 | 05_audio_file.py | 播放严格16kHz/单声道/16bit PCM WAV |
 | 06_audio_url.py | 同一播放链读取显式HTTP/HTTPS WAV；示例地址需先自行提供文件服务 |
 | 07_io_types.py | 明确区分digital数字量、analog ADC、pwm占空比；先按注释接线 |
 | 08_turtle.py | 标准Turtle窗口，发送功能来自SDK包内，关闭窗口释放整条连接 |
-| 09_rgb.py | 只需USB，板载RGB自定义低亮度颜色 |
+| 09_rgb.py | 只需 USB，板载 RGB 依次亮黄色和自定义 RGB，各 2 秒后熄灭 |
 | 10_servo.py | 独立匹配供电并共地的SG90，运行立即发90° |
 | 11_display.py | 自定义IO的ST7735S，显示中文与RGB颜色矩形 |
 | 15_screen_record.py | SDK0.6.1开始/结束录制，原robot绘图同步预览，随后save；固件仍为0.6.0 |
@@ -28,7 +28,14 @@
 | 18_single_file.py | 在一个 `.py` 中使用串口、可选的 `robot.setwifi(name, password)` 和板载 RGB；配网简写需要 SDK 0.8.1 |
 | 20_wifi_manage.py | 查询当前连接；修改 `CLEAR` 后可清除板端保存的网络。需 SDK 0.8.2。 |
 | 21_ai_dialogue.py | 默认连接原项目 HTTPS 网关进行文字对话。`MODE = "voice"` 录 3 秒后播报，`MODE = "button"` 按住录音、松开上传并逐段播报。需 SDK 0.9.0 和服务端设备凭据。 |
-| [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
+| [22_named_actions.py](22_named_actions.py) | SDK 0.9.1 源码示例。只需 USB，用 `set_color()` 和 `set_rgb()` 控制板载灯。 |
+| [23_ai_jobs.py](23_ai_jobs.py) | SDK 0.9.1，电脑提交一次文字任务、查询并等待；超时保留任务号和已显示段号继续读取。可填已有任务号恢复，不需要串口。 |
+| [24_ai_record_control.py](24_ai_record_control.py) | SDK 0.9.1，实际采集麦克风；第一轮取消且不上传，第二轮上传并显示识别文字/回答，`play=False` 无需功放。 |
+| [25_program_pages.py](25_program_pages.py) | SDK0.10.0 / 固件0.9.0：自定义Python函数构建三页，共享后台整数，主流程切页；保存并启用后复位独立运行。 |
+| [26_default_pages.py](26_default_pages.py) | 同上：显式生成默认三页，替换第2页、追加第4页，再编排主流程；不修改原robot.pages页面包。 |
+| [27_restore_defaults.py](27_restore_defaults.py) | SDK0.10.1 / 固件0.9.1。默认只读查询；改ACTION后清课程数据并重启，KEEP_WIFI/BOOT_ORIGINAL分别选择保留网络或启动原教学镜像。 |
+| [28_ai_pages_clock.py](28_ai_pages_clock.py) | SDK0.11.0 / 固件0.10.0。默认打印模型；--run保存网络、NTP与新Program，自动两次文字提问、四页实时切换、板端跨页秒数和分段回答播报；旧Program备份到报告目录。 |
+| [Wi-Fi 屏幕真机测试](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
 
@@ -38,4 +45,6 @@
 
 本地和云端统一数据对象是AudioClip：固定pcm_s16le/16000Hz/mono/16bit/little。WAV只是在电脑存文件的容器。URL接口仅下载明确提供的WAV或显式声明的原始PCM，不做语音识别、聊天、TTS或MP3解码，也不会自动访问旧云服务。
 
-Program只保存允许的设备流程，不能直接保存任意Python函数或把电脑Turtle、音频、图片、云端一起固化。save默认loop=False/autostart=False；示例12/14明确选择True。连接Robot即接管并停止固化，close不自动恢复，下次重启按enabled策略执行。首次安装0.6固件后，修改这些流程只需重新save；详见 [程序固化章节](../../docs/开发指南.md#15-程序固化通电后独立运行)。
+Program只保存允许的设备流程。25～26的页面函数在电脑构建时执行一次，板上保存绘图数据及变量定义，不执行Python函数，也不把电脑Turtle、音频、图片或AI一起固化。save默认loop=False/autostart=False；示例12/14明确选择True。schema2的loop=False保持当前页及后台变量，schema1有限流程仍结束清理。变量运行值只在RAM，不每周期写NVS，start/重启回初值。连接普通Robot会接管停止固化；只读连接不接管；close不自动恢复，下次重启按enabled策略执行。基础固化需0.6以上固件，新页面需0.9.0能力；以后修改支持流程只需重新save。见 [程序固化](../../docs/开发指南.md#15-程序固化通电后独立运行)、[固化页面与变量](../../docs/开发指南.md#program-pages) 和 [本地固件恢复](../../docs/教学固件本地恢复.md)。
+
+`flow.pages` 最多8页、8变量，页面绘图与主流程共用3072字节/64步骤预算；`robot.pages` 是另一个最多4页、32控件的页面包。25～26默认仅构建并打印模型；改为`ACTION='save'`时才会备份并替换单个保存Program；不会因此更新固件、重写分区或发布内容。屏幕位置、颜色、字段擦除与断电独立运行仍需目标实板观察。

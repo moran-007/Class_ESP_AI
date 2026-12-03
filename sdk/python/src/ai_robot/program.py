@@ -44,6 +44,24 @@ def _name(value):
     return value
 
 
+def _page_id(value):
+    if type(value) is int:
+        return f'page{_int(value, "page", 1, 8)}'
+    return _name(value)
+
+
+def _variable_interval(value):
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 60:
+        raise ValueError('interval须为None、0或0.05～60秒的有限数')
+    if value == 0:
+        return 0
+    if value < .05 or not math.isfinite(value):
+        raise ValueError('interval须为None、0或0.05～60秒的有限数')
+    return _int(round(value * 1000), 'interval_ms', 50, 60000)
+
+
 def _fields(value, names, label):
     if type(value) is not dict or set(value) != set(names):
         raise ValueError(f'{label}字段须精确为{", ".join(names)}')
@@ -113,11 +131,34 @@ def _config(config):
 
 
 def _validate(project):
-    _fields(project, ('schema_version', 'config', 'steps'), 'program')
-    if type(project['schema_version']) is not int or project['schema_version'] != 1:
-        raise ValueError('program schema_version须为1')
+    if type(project) is not dict or type(project.get('schema_version')) is not int or project['schema_version'] not in (1, 2):
+        raise ValueError('program schema_version须为1或2')
+    version = project['schema_version']
+    _fields(project, ('schema_version', 'config', 'steps') if version == 1 else
+            ('schema_version', 'config', 'variables', 'pages', 'steps'), 'program')
     occupied, servos, width, height = _config(project['config'])
     count = 0
+    variables, pages = set(), set()
+    if version == 2:
+        if type(project['variables']) is not list or len(project['variables']) > 8:
+            raise ValueError('最多8个后台整数变量')
+        for variable in project['variables']:
+            _fields(variable, ('name', 'start', 'step', 'interval_ms'), 'variable')
+            name = _name(variable['name'])
+            if name in variables: raise ValueError('变量名不能重复')
+            variables.add(name)
+            _int(variable['start'], 'start', -(2**63), 2**63 - 1)
+            _int(variable['step'], 'step', -(2**31), 2**31 - 1)
+            interval = _int(variable['interval_ms'], 'interval_ms', 0, 60000)
+            if interval and interval < 50: raise ValueError('定时间隔至少50毫秒')
+            if interval == 0 and variable['step'] != 0: raise ValueError('手动变量interval_ms=0时step必须为0')
+        if type(project['pages']) is not list or len(project['pages']) > 8:
+            raise ValueError('最多8个固化页面')
+        for page in project['pages']:
+            _fields(page, ('id', 'steps'), 'page')
+            name = _name(page['id'])
+            if name in pages: raise ValueError('页面ID不能重复')
+            pages.add(name)
 
     def free_pin(pin, adc=False):
         _pin(pin, adc)
@@ -125,7 +166,7 @@ def _validate(project):
 
     def coordinate(value, label, maximum): _int(value, label, 0, maximum - 1)
 
-    def steps(items, depth, required=True):
+    def steps(items, depth, required=True, page=False):
         nonlocal count
         if type(items) is not list or required and not items:
             raise ValueError('steps/then须为非空数组')
@@ -134,18 +175,37 @@ def _validate(project):
             if count > MAX_PROGRAM_STEPS: raise ValueError('程序最多64个步骤（含分支）')
             if type(step) is not dict or type(step.get('op')) is not str: raise ValueError('步骤须含op和args')
             op, args = step['op'], step.get('args')
-            if op in ('if.digital', 'if.analog'):
+            if page and op not in ('display.fill', 'display.text', 'display.rect', 'display.line', 'display.value', 'display.clock'):
+                raise ValueError('页面函数只允许fill/text/rect/line/value/clock绘图')
+            if op in ('if.digital', 'if.analog', 'if.variable'):
+                if op == 'if.variable' and version != 2: raise ValueError('变量条件需要schema2')
                 if set(step) not in ({'op', 'args', 'then'}, {'op', 'args', 'then', 'else'}): raise ValueError('条件字段不合法')
                 if depth >= MAX_CONDITION_DEPTH: raise ValueError('条件最多嵌套4层')
-                _fields(args, ('pin', 'value') if op == 'if.digital' else ('pin', 'operator', 'value'), op)
-                free_pin(args['pin'], adc=op == 'if.analog')
-                _int(args['value'], 'value', 0, 1 if op == 'if.digital' else 4095)
-                if op == 'if.analog' and args['operator'] not in _OPERATORS: raise ValueError('未知比较运算符')
+                _fields(args, ('name', 'operator', 'value') if op == 'if.variable' else
+                        ('pin', 'value') if op == 'if.digital' else ('pin', 'operator', 'value'), op)
+                if op == 'if.variable':
+                    if _name(args['name']) not in variables: raise ValueError('变量条件引用未声明变量')
+                    _int(args['value'], 'value', -(2**63), 2**63 - 1)
+                else:
+                    free_pin(args['pin'], adc=op == 'if.analog')
+                    _int(args['value'], 'value', 0, 1 if op == 'if.digital' else 4095)
+                if op != 'if.digital' and args['operator'] not in _OPERATORS: raise ValueError('未知比较运算符')
                 steps(step['then'], depth + 1)
                 if 'else' in step: steps(step['else'], depth + 1, False)
                 continue
             _fields(step, ('op', 'args'), 'step')
-            if op == 'wait':
+            if op in ('variable.set', 'variable.add'):
+                if version != 2: raise ValueError('变量操作需要schema2')
+                key = 'value' if op == 'variable.set' else 'delta'
+                _fields(args, ('name', key), op)
+                if _name(args['name']) not in variables: raise ValueError('操作引用未声明变量')
+                _int(args[key], key, -(2**63) if key == 'value' else -(2**31),
+                     2**63 - 1 if key == 'value' else 2**31 - 1)
+            elif op == 'pages.show':
+                if version != 2: raise ValueError('页面切换需要schema2')
+                _fields(args, ('id',), op)
+                if _name(args['id']) not in pages: raise ValueError('切换引用未定义页面')
+            elif op == 'wait':
                 _fields(args, ('ms',), op); _int(args['ms'], 'ms', 1, 60000)
             elif op == 'led.set':
                 _fields(args, ('red', 'green', 'blue'), op)
@@ -170,8 +230,12 @@ def _validate(project):
                 fields = {'display.fill': ('color',), 'display.text': ('text', 'x', 'y', 'color'),
                           'display.rect': ('x', 'y', 'width', 'height', 'color', 'filled'),
                           'display.line': ('x0', 'y0', 'x1', 'y1', 'color'), 'display.brightness': ('percent',),
+                          'display.value': ('name', 'x', 'y', 'width', 'height', 'color', 'background'),
+                          'display.clock': ('x', 'y', 'width', 'height', 'color', 'background', 'format'),
                           'display.counter': ('name', 'start', 'step', 'interval_ms', 'x', 'y', 'width', 'height', 'color', 'background')}
                 if op not in fields: raise ValueError('固化程序不支持此屏幕操作')
+                if op in ('display.value', 'display.clock') and not page: raise ValueError('value/clock绑定只能定义在固化页面内')
+                if op == 'display.counter' and version == 2: raise ValueError('schema2请使用后台变量和页面value，不能混用counter')
                 _fields(args, fields[op], op)
                 if 'color' in args: _int(args['color'], 'color', 0, 65535)
                 if op == 'display.text': _text(args['text'])
@@ -187,6 +251,19 @@ def _validate(project):
                 if op == 'display.brightness':
                     _int(args['percent'], 'percent', 0, 100)
                     if project['config']['display']['backlight'] == -1: raise ValueError('无GPIO背光不支持亮度指令')
+                if op == 'display.value':
+                    if _name(args['name']) not in variables: raise ValueError('页面绑定引用未声明变量')
+                    coordinate(args['x'], 'x', width); coordinate(args['y'], 'y', height)
+                    _int(args['width'], 'width', 7, width - args['x'])
+                    _int(args['height'], 'height', 16, height - args['y'])
+                    _int(args['background'], 'background', 0, 65535)
+                if op == 'display.clock':
+                    if type(args['format']) is not str or args['format'] not in ('time', 'date', 'datetime'):
+                        raise ValueError('clock format须为time/date/datetime')
+                    coordinate(args['x'], 'x', width); coordinate(args['y'], 'y', height)
+                    _int(args['width'], 'width', 56 if args['format'] == 'time' else 70, width - args['x'])
+                    _int(args['height'], 'height', 32 if args['format'] == 'datetime' else 16, height - args['y'])
+                    _int(args['background'], 'background', 0, 65535)
                 if op == 'display.counter':
                     if depth != 0 or index != len(items) - 1:
                         raise ValueError('counter须为主流程最后一步，不能放在条件分支中')
@@ -201,6 +278,18 @@ def _validate(project):
             else:
                 raise ValueError(f'固化程序不支持操作：{op}')
     steps(project['steps'], 0)
+    if version == 2:
+        for page in project['pages']:
+            steps(page['steps'], 0, page=True)
+            regions = []
+            for step in page['steps']:
+                if step['op'] not in ('display.value', 'display.clock'): continue
+                a = step['args']
+                region = (a['x'], a['y'], a['x'] + a['width'], a['y'] + a['height'])
+                if any(region[0] < other[2] and other[0] < region[2] and
+                       region[1] < other[3] and other[1] < region[3] for other in regions):
+                    raise ValueError('同一页面的动态变量区域不能重叠')
+                regions.append(region)
     if len(_encoded(project)) > MAX_PROGRAM_BYTES: raise ValueError('固化程序紧凑JSON最多3072个UTF8字节')
     return copy.deepcopy(project)
 
@@ -208,14 +297,19 @@ def _validate(project):
 class Program:
     """Build a serializable hardware flow. Python if/functions are not captured."""
     def __init__(self):
+        self._schema_version = 1
         self._config = {'schema_version': 1, 'servos': []}
         self._steps = []
+        self._variables = []
+        self._pages = []
         self.led = _LED(self)
         self.digital = _Digital(self)
         self.analog = _Analog(self)
         self.pwm = _PWM(self)
         self.servo = _Servo(self)
         self.display = _Display(self)
+        self.variables = _Variables(self)
+        self.pages = _ProgramPages(self)
 
     def _append(self, op, args):
         self._steps.append({'op': op, 'args': args})
@@ -230,12 +324,17 @@ class Program:
         if not isinstance(then, Program) or otherwise is not None and not isinstance(otherwise, Program):
             raise ValueError('then/otherwise须为Program')
         step = {'op': op, 'args': args}
+        version = self._schema_version
         for key, child in (('then', then), ('else', otherwise)):
             if child is None: continue
             if child._config != {'schema_version': 1, 'servos': []}:
                 raise ValueError('条件子流程不能配置屏幕/舵机；请在主Program中配置')
+            if child._variables or child._pages:
+                raise ValueError('条件子流程不能定义变量/页面；请在主Program中定义')
             if key == 'then' and not child._steps: raise ValueError('then不能是空流程')
             step[key] = copy.deepcopy(child._steps)
+            if child._schema_version == 2: version = 2
+        self._schema_version = version
         self._steps.append(step)
         return self
 
@@ -246,14 +345,26 @@ class Program:
         if operator not in _OPERATORS: raise ValueError('operator须为<、<=、==、!=、>=、>')
         return self._condition('if.analog', {'pin': _pin(pin, adc=True), 'operator': operator, 'value': _int(value, 'value', 0, 4095)}, then, otherwise)
 
+    def when_variable(self, name, operator, value, *, then, otherwise=None):
+        if operator not in _OPERATORS: raise ValueError('operator须为<、<=、==、!=、>=、>')
+        result = self._condition('if.variable', {'name': _name(name), 'operator': operator,
+                                 'value': _int(value, 'value', -(2**63), 2**63 - 1)}, then, otherwise)
+        self._schema_version = 2
+        return result
+
     def to_dict(self):
-        return _validate({'schema_version': 1, 'config': self._config, 'steps': self._steps})
+        value = {'schema_version': self._schema_version, 'config': self._config, 'steps': self._steps}
+        if self._schema_version == 2:
+            value.update(variables=self._variables, pages=self._pages)
+        return _validate(value)
 
     @classmethod
     def from_dict(cls, project):
         value = _validate(project)
         result = cls()
+        result._schema_version = value['schema_version']
         result._config, result._steps = value['config'], value['steps']
+        result._variables, result._pages = value.get('variables', []), value.get('pages', [])
         return result
 
 
@@ -268,6 +379,9 @@ class _LED:
         r, g, b = colors[name]
         return self.set(red=r*brightness, green=g*brightness, blue=b*brightness)
     def off(self): return self._program._append('led.off', {})
+
+    set_color = color
+    set_rgb = set
 
 
 class _Digital:
@@ -288,6 +402,8 @@ class _PWM:
     def __init__(self, program): self._program = program
     def set(self, pin): return self._program._append('gpio.setup', {'pin': _pin(pin), 'mode': 'pwm'})
     def write(self, pin, duty): return self._program._append('pwm.write', {'pin': _pin(pin), 'duty': _int(duty, 'duty', 0, 100)})
+
+    set_duty = write
 
 
 class _Servo:
@@ -359,6 +475,145 @@ class _Display:
             width=_int(width, 'width', 133, 320), height=_int(height, 'height', 16, 320),
             color=_color(color), background=_color(background)))
 
+    draw_text = text
+    draw_rect = rect
+    draw_line = line
+    set_brightness = brightness
+
+
+class _Variables:
+    """Declare RAM values and append bounded run-time arithmetic instructions."""
+    def __init__(self, program): self._program = program
+
+    def integer(self, name, start=0, step=0, interval=None):
+        value = dict(name=_name(name), start=_int(start, 'start', -(2**63), 2**63 - 1),
+                     step=_int(step, 'step', -(2**31), 2**31 - 1),
+                     interval_ms=_variable_interval(interval))
+        if value['interval_ms'] == 0 and value['step'] != 0:
+            raise ValueError('手动变量interval=None或0时step必须为0')
+        if any(v['name'] == value['name'] for v in self._program._variables):
+            raise ValueError('变量名不能重复')
+        if len(self._program._variables) >= 8: raise ValueError('最多8个后台整数变量')
+        self._program._variables.append(value)
+        self._program._schema_version = 2
+        return self._program
+
+    def set(self, name, value):
+        args = dict(name=_name(name), value=_int(value, 'value', -(2**63), 2**63 - 1))
+        self._program._schema_version = 2
+        return self._program._append('variable.set', args)
+
+    def add(self, name, delta):
+        args = dict(name=_name(name), delta=_int(delta, 'delta', -(2**31), 2**31 - 1))
+        self._program._schema_version = 2
+        return self._program._append('variable.add', args)
+
+
+class _PageDisplay:
+    """Only these drawing operations can be emitted by a page callback."""
+    def __init__(self, page):
+        self._page = page
+        self._drawing = _Display(page)
+
+    def fill(self, color='black'): return self._drawing.fill(color)
+    def text(self, text, x=0, y=0, color='white'): return self._drawing.text(text, x, y, color)
+    def rect(self, x, y, width, height, color='white', filled=False):
+        return self._drawing.rect(x, y, width, height, color, filled)
+    def line(self, x0, y0, x1, y1, color='white'): return self._drawing.line(x0, y0, x1, y1, color)
+
+    def value(self, name, x=8, y=48, width=144, height=20, color='white', background='black'):
+        name = _name(name)
+        if name not in self._page._variables: raise ValueError('先在主Program声明绑定变量')
+        return self._page._append('display.value', dict(name=name,
+            x=_int(x, 'x', 0, 319), y=_int(y, 'y', 0, 319),
+            width=_int(width, 'width', 7, 320), height=_int(height, 'height', 16, 320),
+            color=_color(color), background=_color(background)))
+
+    def clock(self, x=8, y=80, width=140, height=32, *, format='datetime', color='white', background='black'):
+        if type(format) is not str or format not in ('time', 'date', 'datetime'):
+            raise ValueError('clock format须为time/date/datetime')
+        return self._page._append('display.clock', dict(
+            x=_int(x, 'x', 0, 319), y=_int(y, 'y', 0, 319),
+            width=_int(width, 'width', 56 if format == 'time' else 70, 320),
+            height=_int(height, 'height', 32 if format == 'datetime' else 16, 320),
+            format=format, color=_color(color), background=_color(background)))
+
+    draw_text = text
+    draw_rect = rect
+    draw_line = line
+
+
+class _PageBuilder:
+    def __init__(self, variables):
+        self._variables = frozenset(v['name'] for v in variables)
+        self._steps = []
+        self.display = _PageDisplay(self)
+
+    def _append(self, op, args):
+        self._steps.append({'op': op, 'args': args})
+        return self
+
+
+class _ProgramPages:
+    def __init__(self, program): self._program = program
+
+    def _checked(self, pages):
+        # Validate page definitions without requiring all main-flow references
+        # to have been added yet. The complete model is checked by to_dict().
+        model = _validate(dict(schema_version=2, config=self._program._config,
+                               variables=self._program._variables, pages=pages,
+                               steps=[{'op': 'display.begin', 'args': {}}]))
+        return model['pages']
+
+    def define(self, id, callback, replace=False):
+        name = _page_id(id)
+        if type(replace) is not bool: raise ValueError('replace须为bool')
+        if not callable(callback): raise ValueError('页面定义须为接收page参数的函数')
+        found = next((i for i, page in enumerate(self._program._pages) if page['id'] == name), None)
+        if found is not None and not replace: raise ValueError('页面已存在；替换请显式使用replace=True')
+        if found is None and len(self._program._pages) >= 8: raise ValueError('最多8个固化页面')
+        page = _PageBuilder(self._program._variables)
+        callback(page)
+        candidate = copy.deepcopy(self._program._pages)
+        value = {'id': name, 'steps': page._steps}
+        if found is None: candidate.append(value)
+        else: candidate[found] = value
+        candidate = self._checked(candidate)
+        self._program._pages = candidate
+        self._program._schema_version = 2
+        return self._program
+
+    def show(self, id):
+        name = _page_id(id)
+        self._program._schema_version = 2
+        return self._program._append('pages.show', {'id': name})
+
+    def defaults(self, variable=None, title='我的机器人', status='准备就绪'):
+        _text(title); _text(status)
+        _, _, width, height = _config(self._program._config)
+        if not width: raise ValueError('请先配置屏幕，再创建默认页面')
+        if variable is not None:
+            variable = _name(variable)
+            if not any(v['name'] == variable for v in self._program._variables):
+                raise ValueError('先在主Program声明绑定变量')
+        if any(page['id'] in ('page1', 'page2', 'page3') for page in self._program._pages):
+            raise ValueError('默认页面ID已存在；请用define(..., replace=True)修改页面')
+        candidates = copy.deepcopy(self._program._pages)
+        for name, heading, detail in (('page1', title, status), ('page2', '状态', status),
+                                      ('page3', '数据', '暂无数据')):
+            page = _PageBuilder(self._program._variables)
+            page.display.fill('black')
+            page.display.text(heading, x=8, y=8)
+            if name == 'page3' and variable is not None:
+                page.display.value(variable, x=8, y=40, width=width - 16, height=min(20, height - 40))
+            else:
+                page.display.text(detail, x=8, y=40)
+            candidates.append({'id': name, 'steps': page._steps})
+        candidates = self._checked(candidates)
+        self._program._pages = candidates
+        self._program._schema_version = 2
+        return self._program
+
 
 class Programs:
     """Manage one saved flow. Saving arms reboot startup, never starts outputs."""
@@ -367,7 +622,7 @@ class Programs:
         'display.text', 'display.rect', 'display.line', 'display.brightness', 'display.release'))
     _READONLY = frozenset(('device.info', 'device.status', 'config.get', 'pins.list',
         'program.info', 'program.download', 'pages.info', 'audio.info', 'wifi.status',
-        'session.heartbeat', 'session.close'))
+        'clock.status', 'session.heartbeat', 'session.close'))
 
     def __init__(self, robot):
         self._robot = robot
@@ -445,6 +700,10 @@ class Programs:
         """Discard recording/implicit-save snapshot; do not stop live outputs."""
         with self._robot._lock:
             self._cancel_recording()
+
+    start_recording = begin
+    finish_recording = end
+    cancel_recording = cancel
 
     def _cancel_recording(self):
         self._record_token += 1
@@ -561,6 +820,11 @@ class Programs:
         if not isinstance(program, Program): raise ValueError('save须传Program；不能序列化任意Python函数')
         if type(loop) is not bool or type(autostart) is not bool: raise ValueError('loop/autostart须为bool')
         value = program.to_dict()
+        if value['schema_version'] == 2 and self._robot._info.get('capabilities', {}).get('standalone_page_program') is not True:
+            raise UnsupportedCapability('该固件不支持后台变量与固化页面；需要standalone_page_program能力')
+        if any(step['op'] == 'display.clock' for page in value.get('pages', ()) for step in page['steps']):
+            if self._robot._info.get('capabilities', {}).get('program_clock') is not True:
+                raise UnsupportedCapability('该固件不支持固化时钟字段；需要program_clock能力')
         if value['steps'][-1]['op'] == 'display.counter':
             if loop:
                 raise ValueError('counter本身持续运行，请使用loop=False，不要循环重新初始化')
@@ -570,9 +834,30 @@ class Programs:
     def enable(self): return self._mutate('program.enable')
     def disable(self): return self._mutate('program.disable')
     def clear(self): return self._mutate('program.clear')
-    def start(self):
+    def _check_interactive(self):
         self._check()
+        if self._robot._info.get('capabilities', {}).get('standalone_interactive_program') is not True:
+            raise UnsupportedCapability('该固件不支持Program交互协作；需要standalone_interactive_program能力')
+
+    def start(self, *, interactive=False):
+        if type(interactive) is not bool: raise ValueError('interactive须为bool')
+        self._check()
+        if interactive:
+            self._check_interactive()
+            return self._robot._request('program.start', {'interactive': True})
         return self._robot._request('program.start')
+
+    def show_page(self, id):
+        page_id = _page_id(id)
+        self._check_interactive()
+        return self._robot._request('program.page.show', {'id': page_id})
+
+    def set_page_text(self, page_id, index, text):
+        page_id = _page_id(page_id)
+        _int(index, 'index', 0, MAX_PROGRAM_STEPS - 1)
+        _text(text)
+        self._check_interactive()
+        return self._robot._request('program.page.text', {'page_id': page_id, 'index': index, 'text': text})
     def stop(self):
         self._check()
         return self._robot._request('program.stop')

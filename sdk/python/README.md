@@ -1,12 +1,20 @@
 # AI 小创客本地 Python SDK
 
-Python 3.11+ 可从 GitHub 安装 SDK 和串口、绘图依赖。Turtle 窗口还需要 Python 带 Tcl/Tk。
+最新 SDK 为 **0.11.0**。国内下载入口：[阿里云 SDK 下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)，提供wheel、含安全示例/文档和pyserial的基础离线ZIP以及SHA256校验值。基础接口保留旧固件兼容；交互页面、音频协作和板端网络时钟需要教学固件 **0.10.0** 对应能力，SDK不会自动刷写固件。
+
+`robot.restore_defaults()`默认全清课程数据及Wi-Fi并重启，`keep_wifi=True`保留网络，`boot_original=True`可选预装原教学镜像，需要固件0.9.1对应能力。固化页面/后台整数需要0.9.0的`standalone_page_program`。详见[开发指南](../../docs/开发指南.md)。
+
+Python 3.11+ 可直接安装；绘图扩展需要Pillow，Turtle窗口还需要Python带Tcl/Tk。
 
 ```powershell
-python -m pip install "ai-maker-robot[drawing] @ https://github.com/moran-007/Class_ESP_AI/releases/download/v0.9.0/ai_maker_robot-0.9.0-py3-none-any.whl"
+python -m pip install --upgrade "ai-maker-robot[drawing] @ https://voice.bsnlch.xyz/downloads/ai-maker-sdk/0.11.0/ai_maker_robot-0.11.0-py3-none-any.whl"
 ```
 
 在这个 Python 环境中运行 `from ai_robot import Robot` 即可使用。安装方法见 [跨电脑说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
+
+源码 SDK 0.9.1 增加 `led.set_rgb()`、`pwm.set_duty()`、`display.draw_text()`、`wifi.provision()` 等名称，现有写法仍可使用。全部例子和引脚数量限制见 [开发指南](../../docs/开发指南.md)。
+
+本地 0.9.1 还提供 AI 任务的 `submit_text/submit_audio/get_job/wait_job`，可在超时后凭任务号继续读取，或通过 `threading.Event` 停止本地等待。`robot.ai.cancel_recording()` 可丢弃未提交的录音，`start_recording/finish_recording(play=False)` 支持仅麦克风交互，`talk(stream=True)` 逐段播报长回复。沿用现有固件和网关协议，不取消服务器已接受的任务。可复制示例见 [任务控制](../../examples/portable/23_ai_jobs.py) 与 [录音控制](../../examples/portable/24_ai_record_control.py)。已发布 0.9.0 不包含这些新增接口。
 
 ## 0.7板端每秒加一
 
@@ -52,7 +60,7 @@ with Robot(port="COM5") as robot:
 
 可在单份 Python 文件中用 `robot.setwifi(name, password)` 配网，后续复用同一个 `robot`。SDK 0.8.3 起默认输出配网阶段，传 `progress=False` 可关闭。`robot.listwifi()` 查询当前连接，`robot.clearwifi()` 清除板端保存的网络。旧入口 `robot.wifi.connect/status/clear` 仍可使用，需要固件声明 `wifi_provisioning`。只需查看时可用 `Robot(port="COM5", read_only=True)`。
 
-SDK 0.9.0 可用 `VoiceClient(url, device_id, token).ask(text)` 连接现有 AI 网关。也可以创建 `VoiceClient(url)` 后分别调用 `ai.AIID(device_id)` 和 `ai.AItoken(token)`。`robot.ai` 直接设置凭据时使用原项目网关，也可先调用 `robot.ai.set(url)` 指定服务器。按下按钮可调用 `robot.ai.record_start()`，松开调用 `robot.ai.record_end()`，自动提交录音并逐段打印和播报回复。完整程序见 [AI 测试目录](../../tests/ai/README.md)。
+SDK 0.9.0 可用 `VoiceClient(url, device_id, token).ask(text)` 连接现有 AI 网关。也可以创建 `VoiceClient(url)` 后分别调用 `ai.AIID(device_id)` 和 `ai.AItoken(token)`。`robot.ai` 直接设置凭据时使用原项目网关，也可先调用 `robot.ai.set(url)` 指定服务器。按下按钮可调用 `robot.ai.record_start()`，松开调用 `robot.ai.record_end()`，自动提交录音并逐段打印和播报回复。完整程序见 [AI 测试目录](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/ai/README.md)。
 
 ## 保存到开发板，通电独立运行
 
@@ -192,7 +200,7 @@ finish(screen)
 
 代码放在项目 `tests/quick/` 中即可引用 `_turtle`；实际接线继续使用 `_screen_settings.py`。发送时捕获标准Turtle的内部Tk画布，Windows只捕获该画布HWND，不发送窗口标题、工具条、其他应用或整个桌面。窗口须保持可见，不能最小化。关闭窗口才关闭USB会话，发送后等待期间SDK心跳持续运行；如果启用了默认页面，窗口关闭后由固件恢复默认页。
 
-Windows 工程的 [统一安装入口](../../安装Python环境.cmd) 已在根目录 `.venv` 安装绘图依赖。若只分发 SDK wheel，可在同一个课程环境安装 wheel 的 `[drawing]`。依赖 Pillow 12.3～13；图片功能会延迟导入，Linux 还需系统提供 Tk。
+Windows 工程的 [统一安装入口](https://github.com/moran-007/Class_ESP_AI/blob/main/安装Python环境.cmd) 已在根目录 `.venv` 安装绘图依赖。若只分发 SDK wheel，可在同一个课程环境安装 wheel 的 `[drawing]`。依赖 Pillow 12.3～13；图片功能会延迟导入，Linux 还需系统提供 Tk。
 
 API形式：`from ai_robot.drawing import capture_turtle, send_turtle`。`capture_turtle(screen)`返回调用方拥有的Pillow RGB图像；`send_turtle(robot,screen,fit="contain")`捕获后发送并关闭临时图像。它不会帮调用方延长Robot上下文；使用 `_turtle.finish` 才会按窗口生命周期保持连接。
 
@@ -235,7 +243,7 @@ JSON校验可离线执行：`from ai_robot.pages import validate_project, load_p
 
 ## 学员直接运行
 
-优先使用项目的 [`tests/quick`](../../tests/quick/README.md) 简易示例。打开 `02_rgb.py` 点击运行即可，不需要命令行参数。依赖安装后，示例会直接加载本项目 SDK 源码。多个USB串口时在当前文件明确写COM端口；旧无参数入口读取项目可选的config/hardware.json。完整的基础板级固件须先安装，旧常亮白灯诊断固件不兼容教学 SDK。
+优先使用项目的 [`tests/quick`](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/quick/README.md) 简易示例。打开 `02_rgb.py` 点击运行即可，不需要命令行参数。依赖安装后，示例会直接加载本项目 SDK 源码。多个USB串口时在当前文件明确写COM端口；旧无参数入口读取项目可选的config/hardware.json。完整的基础板级固件须先安装，旧常亮白灯诊断固件不兼容教学 SDK。
 
 ```python
 from ai_robot import Robot
@@ -251,7 +259,7 @@ with Robot() as robot:
 
 ## 安装与状态查询
 
-需要 Python 3.11 或以上。Windows 完整工程先运行一次 [统一安装入口](../../安装Python环境.cmd)，然后从 `ai_maker` 目录执行：
+需要 Python 3.11 或以上。Windows 完整工程先运行一次 [统一安装入口](https://github.com/moran-007/Class_ESP_AI/blob/main/安装Python环境.cmd)，然后从 `ai_maker` 目录执行：
 
 ```powershell
 .\.venv\Scripts\python.exe .\examples\device_status.py --port COM4
@@ -360,7 +368,7 @@ except RequestTimeout as error:
     print(error)  # 先查询设备和实际状态，不盲目重复动作
 ```
 
-`heartbeat_interval=None` 只用于受控测试或自行管理租约的情况；长时间无命令会到期。任意学生网页和AI模块仍抛出 `UnsupportedCapability`；音频在旧固件不支持时也明确拒绝，不会模拟成功。屏幕接口在固件未声明display能力时也明确拒绝，不改写配置。
+`heartbeat_interval=None` 只用于受控测试或自行管理租约的情况；长时间无命令会到期。任意学生网页接口仍抛出 `UnsupportedCapability`；AI 由电脑经配置的网关访问。音频在旧固件不支持时明确拒绝，不会模拟成功。屏幕接口在固件未声明display能力时也明确拒绝，不改写配置。
 
 ## SPI 屏幕
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-maker-robot"
-version = "0.9.0"
+version = "0.11.0"
 description = "Python SDK for the AI Maker ESP32-S3 teaching firmware and AI voice gateway"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ drawing = ["Pillow>=12.3,<14"]
 [project.urls]
 Repository = "https://github.com/moran-007/Class_ESP_AI"
 Releases = "https://github.com/moran-007/Class_ESP_AI/releases"
+Download = "https://voice.bsnlch.xyz/downloads/ai-maker-sdk/"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -271,3 +271,6 @@ class Pages:
         self._check()
         self._robot.maintenance.enter()
         return self._robot._request("pages.clear")
+
+    set_text = text
+    set_startup = startup
