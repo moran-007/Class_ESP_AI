@@ -1,8 +1,11 @@
 """接好外部 LED 和限流电阻后运行；PIN 是信号引脚，可修改。"""
-from _board import connect
+from ai_robot import Robot
+
+PORT = "AUTO"
 
 PIN = 12
-with connect() as robot:
+with Robot(port=PORT) as robot:
+    robot.start()
     robot.gpio.setup(PIN, "output")
     for level in (1, 0, 1, 0):
         robot.gpio.write(PIN, level)

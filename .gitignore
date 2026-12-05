@@ -11,5 +11,7 @@ tests/hardware/reports/
 output/
 tempCodeRunnerFile.py
 recording.wav
+recording_playback.wav
 recording.pcm
 /config/ai.local.json
+/tests/ai/ai.local.json

@@ -51,7 +51,13 @@ class SerialTransport:
             raise OSError("串口未完整写入请求；执行结果未知")
 
     def read(self, size: int, timeout: float) -> bytes:
-        self._serial.timeout = max(0.0, timeout)
+        # Reassigning timeout reconfigures an open Windows serial port, even
+        # when the value is unchanged. Keep a stable, bounded read slice so
+        # fragmented replies do not pay that cost for every 256-byte read.
+        # Robot owns the overall deadline and retries after an empty slice.
+        read_timeout = min(0.05, max(0.0, timeout))
+        if self._serial.timeout != read_timeout:
+            self._serial.timeout = read_timeout
         # Wait for one byte, then drain available bytes, rather than waiting
         # for a full 256-byte response until the timeout on every command.
         first = self._serial.read(1)

@@ -42,6 +42,19 @@ struct DisplaySpec {
   int brightness = 60;
 };
 
+struct ClockSpec {
+  bool enabled = false;
+  int timezone_minutes = 480;
+  std::string server = "ntp.aliyun.com";
+};
+
+struct ClockSnapshot {
+  bool valid = false, connected = false, sync_pending = false;
+  std::string source = "none", local;
+  int64_t epoch = 0;
+  uint64_t uptime_ms = 0;
+};
+
 class Hardware {
  public:
   virtual ~Hardware() = default;
@@ -83,6 +96,19 @@ class Hardware {
   virtual bool stopWifi() { return false; }
   virtual bool startWifi(const std::string&, const std::string&) { return false; }
   virtual std::string wifiIp(const std::string&) { return ""; }
+  virtual bool clockAvailable() const { return false; }
+  virtual bool loadClock(std::string&) { return false; }
+  virtual bool saveClock(const std::string&) { return false; }
+  virtual bool applyClock(const ClockSpec&) { return false; }
+  virtual bool requestClockSync() { return false; }
+  virtual void serviceClock(bool) {}
+  virtual ClockSnapshot clockStatus() const { return {}; }
+  virtual bool userDataResetAvailable() const { return false; }
+  virtual bool recoveryBootAvailable() const { return false; }
+  virtual bool validateOriginalFirmware() { return false; }
+  virtual bool selectOriginalFirmware() { return false; }
+  virtual bool resetUserData(bool) { return false; }
+  virtual void scheduleRestart() {}
 };
 
 class DeviceCore {
@@ -136,6 +162,8 @@ class DeviceCore {
   bool program_enabled_ = false, program_loop_ = false, program_running_ = false;
   bool program_boot_pending_ = false, program_waiting_ = false, program_context_active_ = false;
   bool internal_program_action_ = false;
+  bool program_interactive_ = false;
+  bool reset_pending_ = false;
   size_t program_pc_ = 0;
   uint32_t program_wait_since_ = 0, program_wait_ms_ = 0;
   std::string program_error_;
@@ -151,6 +179,19 @@ class DeviceCore {
     int x = 0, y = 0, width = 0, height = 0;
     uint16_t color = 0xffff, background = 0;
   } program_counter_;
+  struct ProgramVariable {
+    std::string name;
+    int64_t value = 0;
+    int32_t step = 0;
+    uint32_t interval_ms = 0, last_ms = 0;
+  };
+  std::vector<ProgramVariable> program_variables_;
+  std::string program_page_;
+  bool program_page_changed_ = false;
+  std::map<std::string, int64_t> program_visible_values_;
+  std::map<std::string, std::map<size_t, std::string>> program_page_text_overrides_;
+  struct ProgramClockCache { std::string format, text; };
+  std::map<size_t, ProgramClockCache> program_visible_clocks_;
 
   struct WifiProfile {
     std::string ssid, password;
@@ -168,7 +209,16 @@ class DeviceCore {
   void failWifi(const char* error, uint32_t now_ms);
   void dispatchWifi(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);
 
+  ClockSpec clock_spec_;
+  bool clock_saved_ = false;
+  std::string clock_record_, clock_error_;
+  void loadClock();
+  void tickClock(uint32_t now_ms);
+  void writeClockInfo(JsonObject target) const;
+  void dispatchClock(const std::string& op, JsonObjectConst args, JsonDocument& response);
+
   void dispatch(JsonObjectConst request, JsonDocument& response, uint32_t now_ms);
+  void dispatchRestore(JsonObjectConst args, JsonDocument& response);
   bool stopOutputs();
   ServoSpec* findServo(const std::string& name);
   const ServoSpec* servoForPin(int pin) const;
@@ -196,12 +246,16 @@ class DeviceCore {
   void dispatchProgram(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);
   bool validateProgram(const std::string& source, ProgramModel& model, std::string& error) const;
   std::string programState(const ProgramModel& model, bool enabled, bool loop) const;
-  bool startProgram();
+  bool startProgram(uint32_t now_ms, bool interactive = false);
   void tickProgram(uint32_t now_ms);
   void failProgram(const std::string& error);
   void restoreProgramConfiguration();
   bool renderProgramCounter();
   void tickProgramCounter(uint32_t now_ms);
+  ProgramVariable* findProgramVariable(const std::string& name);
+  bool tickProgramVariables(uint32_t now_ms);
+  bool renderProgramPage();
+  void clearProgramPage(bool clear_text_overrides = true);
 };
 
 }  // namespace ai_maker

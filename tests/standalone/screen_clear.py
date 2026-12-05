@@ -1,7 +1,7 @@
 """清除保存的固化流程；保留屏幕/舵机配置及默认页面，关闭连接后恢复默认页。"""
 from ai_robot import Robot
 
-PORT = "COM5"
+PORT = "AUTO"  # 有多个 USB 串口时填写实际端口。
 with Robot(port=PORT) as robot:
     robot.program.clear()
     state = robot.program.info()

@@ -6,8 +6,8 @@ LastEditTime: 2026-11-11 18:25:20
 '''
 """开头连接和配置；点击发送复用同一个robot，关闭窗口释放连接。"""
 import turtle
-from _turtle import finish
-from _board import Robot
+from ai_robot import Robot
+from ai_robot.turtle import finish
 
 robot = Robot(port="COM5")
 try:

@@ -1,6 +1,8 @@
 """只需USB：板载RGB自定义颜色，分量范围0～32。"""
-from _board import connect
-with connect() as robot:
+from ai_robot import Robot
+from _board import PORT
+
+with Robot(port=PORT) as robot:
     robot.maintenance.exit()
     robot.led.color('yellow')
     robot.wait(2)

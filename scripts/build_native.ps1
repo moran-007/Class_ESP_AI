@@ -13,7 +13,7 @@ $coreDirectory = Join-Path $projectRoot 'firmware\ai_maker_s3'
 $nativeDirectory = Join-Path $projectRoot 'tests\native'
 $outputDirectory = Join-Path $projectRoot 'build-native'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_wifi.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
+$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
 $coreObjects = @()
 foreach ($source in $coreSources) {
     $object = Join-Path $outputDirectory (([IO.Path]::GetFileNameWithoutExtension($source)) + '.o')
@@ -43,6 +43,28 @@ if ($LASTEXITCODE -ne 0) { throw 'Saved program runtime tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Counter model tests failed.' }
 & (Join-Path $outputDirectory 'test_counter_core.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Counter runtime tests failed.' }
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_program_pages_core.cpp') '-o' (Join-Path $outputDirectory 'test_program_pages_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Page-program runtime test compilation failed.' }
+& (Join-Path $outputDirectory 'test_program_pages_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Page-program runtime tests failed.' }
+foreach ($testName in @('test_interactive_program', 'test_clock_core')) {
+    & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory "$testName.cpp") '-o' (Join-Path $outputDirectory "$testName.exe")
+    if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $testName" }
+    & (Join-Path $outputDirectory "$testName.exe")
+    if ($LASTEXITCODE -ne 0) { throw "Native test failed: $testName" }
+}
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_restore_core.cpp') '-o' (Join-Path $outputDirectory 'test_restore_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Restore runtime test compilation failed.' }
+& (Join-Path $outputDirectory 'test_restore_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Restore runtime tests failed.' }
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' '-I' (Join-Path $nativeDirectory 'reset_stubs') '-I' $coreDirectory (Join-Path $coreDirectory 'teaching_reset.cpp') (Join-Path $nativeDirectory 'test_teaching_reset.cpp') '-o' (Join-Path $outputDirectory 'test_teaching_reset.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Teaching reset storage test compilation failed.' }
+& (Join-Path $outputDirectory 'test_teaching_reset.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Teaching reset storage tests failed.' }
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' '-I' (Join-Path $nativeDirectory 'recovery_stubs') '-I' $coreDirectory (Join-Path $coreDirectory 'recovery_image.cpp') (Join-Path $nativeDirectory 'test_recovery_image.cpp') '-o' (Join-Path $outputDirectory 'test_recovery_image.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Recovery image test compilation failed.' }
+& (Join-Path $outputDirectory 'test_recovery_image.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Recovery image tests failed.' }
 & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_wifi_core.cpp') '-o' (Join-Path $outputDirectory 'test_wifi_core.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Wi-Fi provisioning test compilation failed.' }
 & (Join-Path $outputDirectory 'test_wifi_core.exe')

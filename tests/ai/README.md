@@ -1,6 +1,6 @@
 # AI 服务器测试
 
-双击 [运行.cmd](运行.cmd) 即可运行 [ai_test.py](ai_test.py)。也可以在编辑器用项目的 .venv 运行同一个 Python 文件。脚本启动后读取已保存的本机配置，并设置串口、数字按钮和音频。第一次使用时，把 [ai.example.json](../../config/ai.example.json) 复制为 config/ai.local.json，填写服务器地址、设备 ID 和 Token。更换凭据后重开脚本，Git 会忽略这个文件。
+双击 [运行.cmd](运行.cmd) 即可运行 [ai_test.py](ai_test.py)，也可以用已安装 SDK 0.9.0 的 Python 直接运行。第一次使用时，从 [配置模板](../../config/ai.example.json) 复制出 `ai.local.json`，填写服务器地址、设备 ID 和 Token。可将配置放在脚本旁，或放在工程的 `config/` 目录。更换凭据后重开脚本。
 
 1. 用原生 USB 连接 ESP32-S3，按脚本开头的 PORT、BUTTON_PIN 和 AUDIO_PINS 接线，电脑保持联网。
 2. 看到「准备就绪」后按住按钮说话。按下调用 `robot.ai.record_start()` 采集本地音频，松开调用 `robot.ai.record_end()` 上传。服务器的回复每就绪一段，控制台打印该段文字，ESP32 功放播报该段。最后显示本轮识别到的话。

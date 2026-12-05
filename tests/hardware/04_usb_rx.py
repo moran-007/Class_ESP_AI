@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 import sys
 import time
+from ai_robot import SerialTransport
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "sdk/python/src"))
-from ai_robot import SerialTransport
 
 
 def query(wire, index, size, timeout):

@@ -4,7 +4,7 @@ import warnings
 
 from ai_robot import Robot, RobotError
 
-PORT = "COM5"
+PORT = "AUTO"  # 有多个 USB 串口时填写实际端口。
 WIFI_NAME = None
 WIFI_PASSWORD = None
 

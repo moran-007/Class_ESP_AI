@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -13,10 +14,27 @@ struct ProgramInstruction {
   size_t target = 0;
 };
 
+struct ProgramVariableSpec {
+  std::string name;
+  int64_t start = 0;
+  int32_t step = 0;
+  uint32_t interval_ms = 0;
+};
+
+struct ProgramPage {
+  std::string id;
+  // Page-only dynamic value/clock fields use the same validated args payload
+  // as static drawing; no host timestamp or Python callable is stored here.
+  std::vector<ProgramInstruction> instructions;
+};
+
 struct ProgramModel {
+  int schema_version = 1;
   std::string canonical;
   std::string config_json;
   std::vector<ProgramInstruction> instructions;
+  std::vector<ProgramVariableSpec> variables;
+  std::vector<ProgramPage> pages;
   bool has_counter = false;
 };
 

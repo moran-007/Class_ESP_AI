@@ -10,7 +10,7 @@ import warnings
 from ai_robot import Robot, RobotError
 
 
-PORT = "COM5"
+PORT = "AUTO"  # 有多个 USB 串口时填写实际端口。
 WIFI_NAME = None
 WIFI_PASSWORD = None
 SCREEN = None
@@ -35,7 +35,8 @@ def wrap_name(name, width):
 def show(robot, ssid=None, seconds=None):
     if SCREEN is not None:
         robot.display.set(**SCREEN)
-        robot.maintenance.exit()
+    elif not robot.get_status().get("display", {}).get("configured"):
+        raise ValueError("板上没有保存屏幕接线，请先填写本文件的 SCREEN。")
 
     wifi = robot.wifi.status()
     provisioning_ok = True
@@ -51,7 +52,7 @@ def show(robot, ssid=None, seconds=None):
         del password
         provisioning_ok = wifi["provisioning"] == "saved"
 
-    geometry = robot.display.begin()
+    geometry = robot.start()["display"] or robot.display.begin()
     width, height = geometry["width"], geometry["height"]
     if width < 128 or height < 128:
         raise ValueError("Wi-Fi 测试页需要至少 128×128 的屏幕")

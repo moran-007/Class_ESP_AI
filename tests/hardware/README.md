@@ -35,7 +35,7 @@ python .\tests\hardware\03_led_diagnostic.py --port COM5 --run
 
 | 文件 | 用途 | 是否发送灯控制指令 |
 |---|---|---|
-| [01_device_status.py](01_device_status.py) | 查询版本、配置、可用引脚和状态 | 否；建立并关闭自己的会话 |
+| [01_device_status.py](01_device_status.py) | 查询版本、配置、可用引脚和状态 | 否；以只读方式查询 |
 | [02_builtin_rgb.py](02_builtin_rgb.py) | 红绿蓝或原项目状态颜色测试，可选超时测试 | 是，必须添加 `--run` |
 | [03_led_diagnostic.py](03_led_diagnostic.py) | 独立诊断固件的GPIO常高、RGB固定白色及关闭 | 是，必须添加 `--run` |
 

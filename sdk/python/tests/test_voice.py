@@ -20,9 +20,15 @@ PCM = b"\x01\x00\x02\x00" * 16
 
 
 @contextmanager
-def gateway(*, failure=None, states=(), segments=(), rejection=None, job_error=None, segment_count=0):
+def gateway(*, failure=None, states=(), segments=(), rejection=None, job_error=None, segment_count=None,
+            job_overrides=None, on_get=None):
     seen = []
     pending = iter(states)
+    segments = tuple(segments)
+    if segment_count is None:
+        indexes = [item.get("index", -1) for _, items in segments for item in items
+                   if isinstance(item, dict) and type(item.get("index")) is int]
+        segment_count = max(indexes, default=-1) + 1
     frames = iter(segments)
 
     class Handler(BaseHTTPRequestHandler):
@@ -54,6 +60,8 @@ def gateway(*, failure=None, states=(), segments=(), rejection=None, job_error=N
 
         def do_GET(self):
             seen.append((self.path, dict(self.headers), b""))
+            if on_get is not None:
+                on_get(self.path)
             if "/segments?" in self.path:
                 state, items = next(frames, ("completed", []))
                 return self.send(200, {"job_id": JOB, "status": state, "segments": items})
@@ -64,7 +72,7 @@ def gateway(*, failure=None, states=(), segments=(), rejection=None, job_error=N
             state = "failed" if failure == "job_failed" or job_error else next(pending, "completed")
             self.send(200, {"job_id": JOB, "status": state,
                             "recognized_text": "识别结果", "answer_text": "回复内容", "error": job_error,
-                            "segment_count": segment_count})
+                            "segment_count": segment_count, **(job_overrides or {})})
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)

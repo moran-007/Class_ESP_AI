@@ -54,7 +54,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The blank-board reference image could not be b
 New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
 $manifest = [ordered]@{
     firmware_family = 'ai-maker-s3'
-    firmware_version = '0.8.0'
+    firmware_version = '0.10.0'
     protocol_version = 1
     fqbn = $fqbn
     core_version = '3.3.12'

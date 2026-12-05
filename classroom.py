@@ -1,11 +1,6 @@
-"""示例共用的连接与源码定位；导入本文件不会打开串口。"""
+"""共享配置示例的连接辅助；导入本文件不会打开串口。"""
 
 from contextlib import contextmanager
-from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "sdk" / "python" / "src"))
-
 from ai_robot import Robot, RobotError, RequestTimeout, ProtocolError, DeviceError
 from project_config import load_config
 

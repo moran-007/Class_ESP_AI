@@ -1,6 +1,8 @@
 """按钮接button GPIO/GND；LED经限流电阻接led GPIO/GND。"""
-from _board import connect, PINS
-with connect() as robot:
+from ai_robot import Robot
+from _board import PORT, PINS
+
+with Robot(port=PORT) as robot:
     robot.maintenance.exit()
     robot.gpio.setup(PINS['button'], 'input_pullup')
     robot.gpio.setup(PINS['led'], 'output')

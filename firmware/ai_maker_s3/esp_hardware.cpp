@@ -1,4 +1,6 @@
 #include "esp_hardware.h"
+#include "teaching_reset.h"
+#include "recovery_image.h"
 #include <esp_system.h>
 #include <soc/soc_caps.h>
 #include <driver/gpio.h>
@@ -16,13 +18,47 @@ void EspHardware::begin() {
   snprintf(boot, sizeof(boot), "%08lx-%08lx", static_cast<unsigned long>(esp_random()),
            static_cast<unsigned long>(esp_random()));
   boot_id_ = boot;
-  storage_ready_ = preferences_.begin("ai-maker-v1", false);
+  preferences_open_ = preferences_.begin("ai-maker-v1", false);
+  storage_ready_ = preferences_open_ && recoverTeachingReset(preferences_);
+  clock_.configure(ClockSpec{});
   analogReadResolution(12);
+}
+
+bool EspHardware::resetUserData(bool keep_wifi) {
+  // A transient startup replay failure must not prevent an explicit retry.
+  // Normal load/save remains blocked until the complete reset succeeds.
+  if (!preferences_open_) return false;
+  storage_ready_ = resetTeachingData(preferences_, keep_wifi);
+  return storage_ready_;
+}
+
+bool EspHardware::validateOriginalFirmware() { return validateOriginalTeachingFirmware(); }
+bool EspHardware::selectOriginalFirmware() { return selectOriginalTeachingFirmware(); }
+
+void EspHardware::serviceRestart() {
+  if (!restart_requested_) return;
+  // loop() calls this only after Serial.println has queued the full reply.
+  Serial.flush();
+  delay(100);
+  ESP.restart();
 }
 
 std::string EspHardware::loadState() {
   if (!storage_ready_) return "storage unavailable";  // Core enters maintenance.
   return preferences_.getString("state", "").c_str();
+}
+
+bool EspHardware::loadClock(std::string& settings) {
+  if (!storage_ready_) return false;
+  if (!preferences_.isKey("clock")) { settings.clear(); return true; }
+  settings = preferences_.getString("clock", "").c_str();
+  return !settings.empty() && settings.size() <= 256;
+}
+
+bool EspHardware::saveClock(const std::string& settings) {
+  if (!storage_ready_) return false;
+  if (settings.empty()) return !preferences_.isKey("clock") || preferences_.remove("clock");
+  return settings.size() <= 256 && preferences_.putString("clock", settings.c_str()) == settings.size();
 }
 
 bool EspHardware::saveState(const std::string& state) {

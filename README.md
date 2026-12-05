@@ -1,5 +1,7 @@
 # AI小创客本地固件与Python SDK
 
+最新本地源码为 **SDK0.11.0 / 教学固件0.10.0**。新增[AI页面/音频/板端计时与网络时钟联动示例](examples/portable/28_ai_pages_clock.py)，SNTP时区/服务器配置可保存并开机加载；AI仍由电脑调用。此前 `robot.restore_defaults()` 课程数据清理与原教学镜像还原继续保留，见[开发指南](docs/开发指南.md)和[本地恢复](docs/教学固件本地恢复.md)。公开下载链接仍是历史版本。
+
 用电脑上的 Python 通过 USB 控制 ESP32-S3：配置 GPIO、舵机、屏幕和音频，也可以把支持的流程保存到板上独立运行。
 
 ## 在线安装 Python SDK
@@ -7,14 +9,16 @@
 在运行自己程序的 Python 3.11+ 环境中安装。下面的命令会同时安装串口和绘图依赖。
 
 ```powershell
-python -m pip install "ai-maker-robot[drawing] @ https://github.com/moran-007/Class_ESP_AI/releases/download/v0.9.0/ai_maker_robot-0.9.0-py3-none-any.whl"
+python -m pip install --upgrade "ai-maker-robot[drawing] @ https://voice.bsnlch.xyz/downloads/ai-maker-sdk/0.11.0/ai_maker_robot-0.11.0-py3-none-any.whl"
 ```
 
 安装完成后，在任意文件夹的 Python 脚本中写 `from ai_robot import Robot`。IDE 选择刚用于安装的同一个 Python 解释器。
 
-[SDK 0.9.0 发布页](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0) 提供 SDK 附件；教学固件 0.8.0 从 [v0.8.3 教学预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.8.3) 获取。使用完整工程时，运行一次 [安装Python环境.cmd](安装Python环境.cmd)，所有示例共用根目录 `.venv`。
+当前本地开发为 **SDK 0.10.0 / 教学固件 0.9.0**，增加自定义固化页面、预置三页和跨页后台整数变量；完整用法与资源上限见 [开发指南](docs/开发指南.md#program-pages)。在工程目录运行 `python -m pip install "./sdk/python[drawing]"` 使用本地源码。新固化页面还需要板端声明 `standalone_page_program=true`，仅升级 SDK 不会升级固件。
 
-[AI 测试目录](tests/ai/README.md) 提供按住按钮录音、松开后提交并播报的入口。电脑负责联网，ESP32 通过原生 USB 收音和播报。[AI 调用教程](docs/开发指南.md#19-接入原-ai-服务器)
+[SDK 0.9.0 发布页](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0) 继续提供原 SDK 附件；原教学固件 0.8.0 从 [v0.8.3 教学预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.8.3) 获取。这些公开附件不包含新页面能力。本地 0.10.0 / 0.9.0 尚未发布，教学固件通过 USB 安装与恢复，沿用现有分区，见 [本地固件恢复](docs/教学固件本地恢复.md)。使用完整工程时，运行一次 [安装Python环境.cmd](安装Python环境.cmd)，所有示例共用根目录 `.venv`。原兼容名称与 0.9.1 增加的电脑端 AI 任务控制继续保留。
+
+[AI 测试目录](tests/ai/README.md) 提供按住按钮录音、松开后提交并播报的入口。电脑负责联网，ESP32 通过原生 USB 收音和播报。[AI 调用教程](docs/开发指南.md#接入原-ai-服务器) 包含任务查询、超时恢复、本地取消及仅麦克风交互。
 
 | 我想做什么 | 从这里开始 |
 |---|---|
@@ -23,6 +27,7 @@ python -m pip install "ai-maker-robot[drawing] @ https://github.com/moran-007/Cl
 | 安装或升级开发板固件 | 下载固件 ZIP，先读 [分区和版本兼容](docs/固件安装与版本兼容.md) |
 | 配网、查 IP 或清除网络 | 用 `robot.setwifi/listwifi/clearwifi`，见 [Wi-Fi 测试](tests/wifi/README.md) |
 | 屏幕画图、开机显示或固化计数 | [页面与 Turtle](docs/页面编辑器与Turtle_V0.4.md) · [固化录制](docs/绘图录制与固化_V0.6.1.md) · [计数器](docs/数字累加计数器_V0.7.md) |
+| 自定义三页、替换预置页、隐藏页继续计数 | [固化页面与后台变量](docs/开发指南.md#program-pages) · [自定义三页示例](examples/portable/25_program_pages.py) · [预置页修改示例](examples/portable/26_default_pages.py) |
 | 查 API 和验证结果 | [SDK 函数手册](docs/SDK函数说明与示例_V0.6.md) · [验证记录](docs/verification.md) · [更新记录](CHANGELOG.md) |
 
 ## 直接运行：优先使用这里
@@ -39,12 +44,13 @@ SDK0.4.1新增 `robot.display.set(...)`、`robot.servo.set(pin=14)` 和 `robot.s
 2. 双击 **运行示例.cmd** 选择实验，串口和IO就在对应Python文件的参数中；板载RGB只需USB。
 3. 自己写代码时，打开 `tests/guide/` 内的 `.py` 文件点击运行。IDE 解释器选择 `.venv/Scripts/python.exe`。这些短文件不需要命令行参数。
 
-主示例 `tests/guide/01_info.py`、`02_rgb.py` 只需USB。其他文件先完成外设接线，直接修改 `connect("COM5")` 和 `pin=.../sck=...` 等参数。`tests/quick/` 保留历史手写实验，`tests/guide_shared/` 保留可选集中配置版；旧08会清除全部舵机映射。
+主示例 `tests/guide/01_info.py`、`02_rgb.py` 只需 USB。其他文件先完成接线，再修改开头的 `PORT` 和 `pin=.../sck=...` 等参数。`tests/guide/` 和 `tests/quick/` 的课程脚本直接导入已安装的 SDK；`tests/guide_shared/` 另外读取本工程的统一接线配置。
 
 ```python
-from _board import connect
+from ai_robot import Robot
 
-with connect("COM5") as robot:
+with Robot(port="AUTO") as robot:
+    robot.start()
     robot.led.color("red")
     robot.wait(2)
 ```
@@ -53,7 +59,7 @@ with connect("COM5") as robot:
 
 ## 已实现范围
 
-| 功能 | 固件 0.8.0 / SDK 0.9.0 状态 |
+| 功能 | 本地固件 0.9.0 / SDK 0.10.0 状态 |
 |---|---|
 | USB JSONL、版本握手、请求与错误回执 | 已实现 |
 | GPIO 输入、上下拉、输出及释放 | 已实现 |
@@ -65,7 +71,7 @@ with connect("COM5") as robot:
 | 板载 RGB 灯 | GPIO48 默认、可明确构建 GPIO38；GRB 帧与 LOW 复位，检查 RMT 错误，上电主动熄灯 |
 | Python 安装包与示例 | 基础、屏幕、页面和Turtle短脚本，颜色名称与等待接口、双击入口；保留原进阶 API |
 | 屏幕 | ST7735S128×160、ST7789240×320/240×240；可保存SPI映射、四向旋转、中文、图形和可选BLK PWM |
-| 页面编辑器与开机页 | 电脑本地网页拖拽编辑、JSON导入导出、图标上传；页面保存板端，启用后复位或关闭会话恢复默认页 |
+| 页面编辑器与开机页 | `robot.pages` 页面包最多 4 页、合计 32 控件、4 图标；电脑本地网页编辑和 JSON 导入导出，启用后恢复默认页 |
 | 标准库Turtle／整屏图片 | 原生电脑窗口画图，点击发送或Enter，适配当前屏幕；临时画面，关闭窗口恢复已启用默认页 |
 | 麦克风、功放 | INMP441 / MAX98357A I²S驱动、会话IO映射、半双工录放已实现；原生USB；实际声学验收待接线 |
 | 数字/模拟IO | digital数字量、analog ADC、PWM占空比独立；真正DAC模拟电压输出不支持 |
@@ -73,10 +79,13 @@ with connect("COM5") as robot:
 | SD、任意学生网页上传 | 尚未实现，能力声明false |
 | Wi-Fi | USB 配网、状态和 IPv4 查询、开机重连 |
 | 板端固化 | 有界 `Program`、会话绘图录制、开机独立执行、计数显示、清除与恢复 |
+| 固化页面与后台变量 | schema 2：最多 8 页、8 个 int64 变量；Python 函数在电脑构建页面，主流程切页，隐藏页变量继续增长，当前页字段局部刷新；预置三页可替换和追加 |
 | AI 对话 | 电脑复用原 AI 服务器的文字和语音接口；需要已部署服务器及设备凭据 |
 | ESP32 无线控制和 OTA | 未实现 |
 
 普通 GPIO、舵机和屏幕SPI信号映射现已实现；I²S音频已接入当前会话的共享时钟映射，退出会话清除，不自动收音。屏幕SPI目前独占，不与其他SPI设备共享。回执不能替代实际屏幕图像验收。
+
+新旧 `Program` 均受紧凑 UTF-8 JSON **3072 字节、合计 64 个源步骤、4 层条件**限制；schema 2 的页面绘图也计入同一预算，8 页和 8 变量并非各自另有字节额度。它与 `robot.pages` 的 4 页页面包分别保存。schema 2 的 `loop=False` 在主流程结束后保持页面和后台变量；旧 schema 1 有限流程仍结束并释放输出。运行值只保存在 RAM，不逐次写 NVS；重启回初值。新功能不包含 AI、音频、图片/Turtle 或任意 Python 固化。自动化、目标编译及实物观察分别见 [验证记录](docs/verification.md)，本说明不代表新功能已通过真机验收。
 
 ## 目录
 

@@ -133,6 +133,7 @@ bool DeviceCore::reservedPin(int pin) {
 bool DeviceCore::adcPin(int pin) { return pin >= 1 && pin <= 20 && !reservedPin(pin); }
 void DeviceCore::begin() {
   if (hardware_.wifiAvailable()) loadWifi();
+  if (hardware_.clockAvailable()) loadClock();
   // WS2812 latches can outlive an MCU reset or a diagnostic app replacement.
   led_driver_ok_ = hardware_.writeLed(0, 0, 0);
   const std::string state = hardware_.loadState();
@@ -159,7 +160,9 @@ void DeviceCore::begin() {
 }
 bool DeviceCore::stopOutputs() {
   program_running_ = program_boot_pending_ = program_waiting_ = false;
+  program_interactive_ = false;
   program_counter_.active = false;
+  clearProgramPage();
   const bool audio_stopped = releaseAudioDevice(false);
   bool display_stopped = true;
   if (display_active_ || !display_driver_ok_) {
@@ -193,8 +196,12 @@ void DeviceCore::tick(uint32_t now_ms) {
     program_previous_audio_ = AudioSpec{};  // Even failed cleanup cannot transfer session audio ownership.
     if (stopped) resumeDefaultPage();
   }
+  if (reset_pending_) return;
   tickProgram(now_ms);
+  if (program_running_ && program_.schema_version == 2 && !renderProgramPage())
+    failProgram("Program page rendering failed");
   if (hardware_.wifiAvailable()) tickWifi(now_ms);
+  if (hardware_.clockAvailable()) tickClock(now_ms);
 }
 ServoSpec* DeviceCore::findServo(const std::string& name) {
   for (size_t i = 0; i < servo_count_; ++i) if (servos_[i].name == name) return &servos_[i];
@@ -319,7 +326,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const auto args = request["args"].as<JsonObjectConst>();
   auto data = response["data"].to<JsonObject>();
   if (op == "device.info") {
-    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.8.0";
+    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.10.0";
     data["protocol_version"] = 1; data["target"] = "esp32s3";
     data["board_profile"] = std::string("s3-n16r8-rgb") + std::to_string(kBuiltinRgbPin) + "-v1";
     data["boot_id"] = hardware_.bootId();
@@ -337,6 +344,12 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["pin_pagination"] = true;
     caps["standalone_program"] = true;
     caps["standalone_counter"] = true;
+    caps["standalone_page_program"] = true;
+    caps["standalone_interactive_program"] = true;
+    caps["program_clock"] = true;
+    caps["network_clock"] = hardware_.clockAvailable();
+    caps["restore_defaults"] = hardware_.userDataResetAvailable();
+    caps["recovery_boot"] = hardware_.recoveryBootAvailable();
     caps["wifi_provisioning"] = hardware_.wifiAvailable();
     auto panels = data["display_panels"].to<JsonArray>();
     for (const auto* panel : {"st7789_240x320", "st7789_240x240", "st7735s_128x160"}) panels.add(panel);
@@ -347,6 +360,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     auto limits = data["limits"].to<JsonObject>();
     limits["line_bytes"] = kMaxLine; limits["servos"] = kMaxServos;
     limits["program_bytes"] = kMaxProgramBytes; limits["program_steps"] = 64;
+    limits["program_pages"] = 8; limits["program_variables"] = 8;
     limits["pwm_channels"] = display_.enabled && display_.backlight >= 0 ? 3 : 4;
     limits["display_text_bytes"] = 192;
     limits["display_bitmap_pixels"] = 384;
@@ -356,6 +370,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     limits["pwm_frequency_hz"] = 1000; limits["lease_ms"] = kLeaseMs; return;
   }
   if (op == "device.status") {
+    data["reset_pending"] = reset_pending_;
     data["session_active"] = !session_.empty(); data["maintenance"] = maintenance_;
     data["storage_fault"] = storage_fault_; data["config_revision"] = revision_;
     writeAudioInfo(data["audio"].to<JsonObject>());
@@ -425,9 +440,13 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   }
   if (op == "config.get") { data["revision"] = revision_; writeConfig(data["config"].to<JsonObject>()); return; }
   if (op == "wifi.status") return dispatchWifi(op, args, response, now_ms);
+  if (op == "clock.status") return dispatchClock(op, args, response);
   if (op == "pages.info") return writePagesInfo(data);
   if (op == "audio.info") return writeAudioInfo(data);
   if (op == "program.info") return writeProgramInfo(data);
+  if (reset_pending_ && op != "session.open" && op != "session.close" &&
+      op != "session.heartbeat" && op != "device.restore_defaults")
+    return fail(response, "DEVICE_RESTART_PENDING", "Reset is pending; query status or retry restore, then reconnect after restart");
   const auto sessionValue = request["session_id"];
   if (!text(sessionValue, 40)) {
     return fail(response, "SESSION_REQUIRED", "A session_id of 1 to 40 bytes is required");
@@ -443,6 +462,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (session_.empty() || session != session_) return fail(response, "SESSION_REQUIRED", "Session is missing, expired or not the owner");
   if (!internal_program_action_) last_seen_ms_ = now_ms;
   if (op == "session.heartbeat") { data["lease_ms"] = kLeaseMs; return; }
+  if (op == "device.restore_defaults") return dispatchRestore(args, response);
+  if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
   if (op == "session.close") {
     const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
@@ -496,8 +517,14 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     maintenance_ = false; data["maintenance"] = false; return;
   }
   if (op.compare(0, 8, "program.") == 0) return dispatchProgram(op, args, response, now_ms);
-  if (program_context_active_ && !internal_program_action_)
-    return fail(response, "RESOURCE_CONFLICT", "Saved program owns outputs; call program.stop before live operations");
+  if (program_context_active_ && !internal_program_action_) {
+    const bool shared_audio = program_running_ && program_interactive_ && !maintenance_ && !storage_fault_ &&
+      (op == "audio.begin" || op == "audio.record.begin" || op == "audio.read" || op == "audio.record.end" ||
+       op == "audio.play.begin" || op == "audio.write" || op == "audio.play.end" ||
+       op == "audio.stop" || op == "audio.release");
+    if (!shared_audio)
+      return fail(response, "RESOURCE_CONFLICT", "Saved program owns outputs; call program.stop before live operations");
+  }
   if (op.compare(0, 6, "pages.") == 0) return dispatchPages(op, args, response);
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
