@@ -1,5 +1,7 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
+多设备分支新增 SDK `0.12.0.dev0` / 固件 `0.11.0-dev` 的 `robot.wireless`，用于同款双 S3 的 ESP-NOW 或 LAN/UDP 常规引脚控制；见[无线主从 API](#19-robotwireless无线主从常规引脚)。教学 `main` 与原接口兼容范围保留。
+
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。
 
 最新本地修订为SDK0.10.1 / 教学固件0.9.1，新增 `Robot.restore_defaults(keep_wifi=False, boot_original=False)`。默认清课程数据和Wi-Fi、安排重启当前固件；成功返回四个布尔字段并本地关闭连接。`keep_wifi=True`保留网络；`boot_original=True`需要预装并验证原教学还原镜像。调用、参数、异常、重启后连接及回工作固件步骤见[开发指南](开发指南.md#restore-defaults)和[本地恢复](教学固件本地恢复.md)。
@@ -498,3 +500,41 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 `talk()` 和录音控制使用普通 USB 会话及 `audio.set(...)`、`robot.start()` 已启动的音频硬件。完整按钮播报见 [单文件 AI 测试](../tests/ai/ai_test.py)。可复制到其他电脑的范例：[21_ai_dialogue.py](../examples/portable/21_ai_dialogue.py)、[23_ai_jobs.py](../examples/portable/23_ai_jobs.py)、[24_ai_record_control.py](../examples/portable/24_ai_record_control.py)。协议见 [voice-gateway-v1](../protocols/voice-gateway-v1.md)。
 
 实现状态：任务控制、回调扩展、本地取消、纯麦克风和逐段播放由 SDK 0.9.1 实现，沿用原网关和固件，不要求升级教学固件。自动化检查是否通过以 [验证记录](verification.md) 为准；真实录音、出声和取消时的实物表现仍待本轮接线确认。
+
+
+## 19. robot.wireless：无线主从常规引脚
+
+需多设备开发分支 SDK `0.12.0.dev0`、固件 `0.11.0-dev` 的 `wireless_bridge=true`。一主一从，两块同款 ESP32-S3-WROOM-1 N16R8 分别构建 `master` / `slave`；不把主机硬件能力当成从机能力。两种承载选择其一，远端引脚 API 相同。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.wireless.status()` | 无参数、允许只读 USB。返回角色、模式、`configured/ready`、`mac/peer/channel/port/ip/error` 和 `physical_verified=False`，不返回密钥。ready 仅表示本板初始化条件满足。 |
+| `robot.wireless.configure(*, mode, peer, key, channel=6, port=8765)` | `mode` 为 `espnow` 或 `lan`；peer 为单播 MAC 或 IPv4；key 为 32 位十六进制；channel 为 1～13 整数；port 为 1024～65535 整数。需 USB 控制会话，保存 NVS，返回 `saved=True/reboot_required=True`；手动复位后生效。 |
+| `robot.wireless.node()` | 仅主机、已配置且就绪的链路可用；建立从机身份握手、独立会话和默认 1 秒心跳。返回 `RemoteNode`，支持 `with`；首版每主机一个活动节点。 |
+| `node.get_info()` / `get_status()` | 查询从机身份/状态字典；不使用主机缓存冒充从机。硬件能力和本无线白名单分别判断。 |
+| `node.list_pins()` | 按从机分页结果返回引脚字典列表，保留 `reserved/owner` 等含义。 |
+| `node.digital.set(pin, mode="input")` | 模式 `input/input_pullup/input_pulldown/output`；`node.gpio.setup(pin, mode)` 为底层形式，也支持 pwm。返回远端配置回执。 |
+| `node.digital.read(pin)` / `write(pin, value)` / `release(pin)` | 读返回 0/1；写 value 为 0/1 整数，返回应用回执；释放恢复输入高阻。`gpio.read/write/release` 同义。输出读为指令值，不是电气测量。 |
+| `node.analog.set(pin)` / `read(pin)` | 设为普通输入，读返回 12 位 0～4095 原始值；无线 ADC 首版限制 GPIO1～10，仍拒绝保留或已占用引脚。`node.adc.read(pin)` 同义。 |
+| `node.pwm.set(pin)` / `write(pin, duty)` | 占空比 0～100 整数，默认 1 kHz；`set_duty` 为 write 别名。返回远端应用回执，PWM 不是真正模拟电压。 |
+| `node.stop()` | 请求从机停止并释放会话控制的运行输出，返回停止回执；不切断外设供电。 |
+| `node.close()` / 上下文退出 | 停止子心跳并尽力关闭从机会话；主机关闭也清理子节点。失联后从机独立执行 6 秒租约释放。 |
+
+ESP-NOW 的两端 peer 互填对方 STA MAC，并用同密钥、同信道；专用模式暂停路由器配网和网络时钟，保留原网络凭据。LAN 的两端连接同一可互访网络，peer 互填对方固定/预留 IPv4，密钥和 UDP 端口相同。从 ESP-NOW 切为 LAN，先 configure 保存并复位，再通过原 `setwifi()` 配网。更换配置后不自动迁移原远端会话。恢复课程数据会清除无线配对；`keep_wifi=True` 仅保留路由器凭据。
+
+```python
+from ai_robot import Robot
+
+with Robot(port="COM5") as master:
+    with master.wireless.node() as slave:
+        slave.digital.set(12, "output")
+        slave.digital.write(12, 1)
+        master.wait(1)
+        slave.stop()
+```
+
+代码会驱动从机 GPIO12 外接 LED。完整配置与分项 GPIO 示例见 [29](../examples/portable/29_wireless_setup.py)、[30](../examples/portable/30_wireless_gpio.py)、[31](../examples/portable/31_wireless_lan_setup.py)。主机或从机若处于维护模式，先由该板 USB 显式退出维护；原映射和引脚资源保护不变。
+
+非法参数为 `ValueError`；旧固件/不可用能力为 `UnsupportedCapability` 或明确板端拒绝；远端核心错误以 `DeviceError` 原 code 传回。超时表示动作结果未知，不自动重发、重连或换承载重发。同一从机本地 USB 与无线控制互斥；仅只读查询可以共存。首版不开放远端 servo/display/audio/config/restore/Program，不录制无线动作；局域网承载不提供应用数据保密。
+
+实现状态：双角色、ESP-NOW/LAN承载与从机常规引脚接口已实现。native全回归、SDK运行259项（跳过1项历史quick）、配置20项、编辑器6项、portable语法/文档链接及独立只读复审通过；ESP32-S3 master/slave/standalone最终编译通过。实际 HMAC/无线回调/UDP HAL未运行，两块实板与实物验证待完成，回执不改写 `physical_verified=False`。可信课堂配对与此前未见过的旧签名请求边界见[无线协议](../protocols/wireless-v1.md)；软件、角色编译及实物分项结果见[双板测试](多设备无线主从测试.md#验证记录)。

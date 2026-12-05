@@ -326,7 +326,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const auto args = request["args"].as<JsonObjectConst>();
   auto data = response["data"].to<JsonObject>();
   if (op == "device.info") {
-    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.10.0";
+    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.11.0-dev";
     data["protocol_version"] = 1; data["target"] = "esp32s3";
     data["board_profile"] = std::string("s3-n16r8-rgb") + std::to_string(kBuiltinRgbPin) + "-v1";
     data["boot_id"] = hardware_.bootId();
@@ -351,6 +351,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["restore_defaults"] = hardware_.userDataResetAvailable();
     caps["recovery_boot"] = hardware_.recoveryBootAvailable();
     caps["wifi_provisioning"] = hardware_.wifiAvailable();
+    caps["wireless_bridge"] = hardware_.wirelessAvailable();
     auto panels = data["display_panels"].to<JsonArray>();
     for (const auto* panel : {"st7789_240x320", "st7789_240x240", "st7735s_128x160"}) panels.add(panel);
     auto builtin = data["builtin_led"].to<JsonObject>();
@@ -440,6 +441,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   }
   if (op == "config.get") { data["revision"] = revision_; writeConfig(data["config"].to<JsonObject>()); return; }
   if (op == "wifi.status") return dispatchWifi(op, args, response, now_ms);
+  if (op == "wireless.status") return dispatchWireless(op, args, response);
   if (op == "clock.status") return dispatchClock(op, args, response);
   if (op == "pages.info") return writePagesInfo(data);
   if (op == "audio.info") return writeAudioInfo(data);
@@ -465,6 +467,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "device.restore_defaults") return dispatchRestore(args, response);
   if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
+  if (op == "wireless.configure") return dispatchWireless(op, args, response);
   if (op == "session.close") {
     const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};
@@ -529,6 +532,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
   if (maintenance_) return fail(response, "MAINTENANCE_REQUIRED", "Hardware operations are disabled in maintenance");
+  if (op == "wireless.request") return dispatchWireless(op, args, response);
   if (op.compare(0, 8, "display.") == 0) return dispatchDisplay(op, args, response);
   if (op == "led.set" || op == "led.off") {
     std::array<int, 3> next{};

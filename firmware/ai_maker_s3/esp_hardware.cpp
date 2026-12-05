@@ -20,8 +20,22 @@ void EspHardware::begin() {
   boot_id_ = boot;
   preferences_open_ = preferences_.begin("ai-maker-v1", false);
   storage_ready_ = preferences_open_ && recoverTeachingReset(preferences_);
+  wireless_.begin(storage_ready_ ? preferences_.getString("wireless", "").c_str() : "storage unavailable");
   clock_.configure(ClockSpec{});
   analogReadResolution(12);
+}
+
+bool EspHardware::wirelessAvailable() const {
+#if defined(AI_MAKER_WIRELESS_ROLE) && AI_MAKER_WIRELESS_ROLE != 0
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool EspHardware::saveWirelessProfile(const std::string& profile) {
+  return storage_ready_ && profile.size() <= 256 &&
+      preferences_.putString("wireless", profile.c_str()) == profile.size();
 }
 
 bool EspHardware::resetUserData(bool keep_wifi) {

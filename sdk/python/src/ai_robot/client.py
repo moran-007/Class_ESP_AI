@@ -23,12 +23,14 @@ from .program import Programs
 from .wifi import Wifi
 from .voice import RobotVoice
 from .clock import Clock
+from .wireless import Wireless
 
 MAX_LINE = 4096
 PROTOCOL_VERSION = 1
 FAMILY = "ai-maker-s3"
 READ_ONLY_OPS = frozenset({"device.info", "device.status", "pins.list", "config.get",
-                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status"})
+                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status",
+                           "wireless.status"})
 
 
 def _integer(value: int, label: str, minimum: int, maximum: int) -> int:
@@ -99,6 +101,7 @@ class Robot:
         self.program = Programs(self)
         self.wifi = Wifi(self)
         self.clock = Clock(self)
+        self.wireless = Wireless(self)
         self.web = _Unavailable("student_web")
         self.ai = RobotVoice(self)
         try:
@@ -398,6 +401,12 @@ class Robot:
     def close(self) -> None:
         if self._closed:
             return
+        child_error = None
+        try:
+            self.wireless._close()
+        except BaseException as error:
+            # Child release errors must not prevent closing the USB owner.
+            child_error = error
         self._closing = True
         self.ai._discard_recording()
         self.program.cancel()
@@ -427,6 +436,8 @@ class Robot:
                     self._session_open = False
                     self._closed = True
                     self._transport.close()
+        if child_error is not None:
+            raise child_error
 
     def __enter__(self) -> Robot:
         return self

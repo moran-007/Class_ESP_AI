@@ -1,6 +1,10 @@
 # AI小创客本地固件与Python SDK
 
-最新本地源码为 **SDK0.11.0 / 教学固件0.10.0**。新增[AI页面/音频/板端计时与网络时钟联动示例](examples/portable/28_ai_pages_clock.py)，SNTP时区/服务器配置可保存并开机加载；AI仍由电脑调用。此前 `robot.restore_defaults()` 课程数据清理与原教学镜像还原继续保留，见[开发指南](docs/开发指南.md)和[本地恢复](docs/教学固件本地恢复.md)。公开下载链接仍是历史版本。
+本分支为 **SDK 0.12.0.dev0 / 固件 0.11.0-dev** 的多设备开发版本，支持两块同款 S3 的 ESP-NOW 或路由器局域网 UDP 主从普通引脚实验，见[配对与分项测试](docs/多设备无线主从测试.md)。原教学内容保存在 `main` 提交 `3e239f3`（SDK 0.11.0 / 固件 0.10.0）；下方公开下载不包含本分支的新通信能力。无线实板及外设效果待验证。
+
+[AI页面/音频/板端计时与网络时钟联动示例](examples/portable/28_ai_pages_clock.py)、`robot.restore_defaults()` 与此前教学接口继续保留，见[开发指南](docs/开发指南.md)和[本地恢复](docs/教学固件本地恢复.md)。在本分支目录用 `python -m pip install -e "./sdk/python[drawing]"` 安装开发源码；主从固件分别编译，配置后手动复位，SDK 不会自动刷板。
+
+开发时先在本工作目录创建独立环境 `python -m venv .venv`，再用 `.venv/Scripts/python.exe -m pip install -e "./sdk/python[drawing]"` 安装，避免改变教学 `main` 使用的 Python 环境。
 
 用电脑上的 Python 通过 USB 控制 ESP32-S3：配置 GPIO、舵机、屏幕和音频，也可以把支持的流程保存到板上独立运行。
 
@@ -14,7 +18,7 @@ python -m pip install --upgrade "ai-maker-robot[drawing] @ https://voice.bsnlch.
 
 安装完成后，在任意文件夹的 Python 脚本中写 `from ai_robot import Robot`。IDE 选择刚用于安装的同一个 Python 解释器。
 
-当前本地开发为 **SDK 0.10.0 / 教学固件 0.9.0**，增加自定义固化页面、预置三页和跨页后台整数变量；完整用法与资源上限见 [开发指南](docs/开发指南.md#program-pages)。在工程目录运行 `python -m pip install "./sdk/python[drawing]"` 使用本地源码。新固化页面还需要板端声明 `standalone_page_program=true`，仅升级 SDK 不会升级固件。
+此前 **SDK 0.10.0 / 教学固件 0.9.0** 增加自定义固化页面、预置三页和跨页后台整数变量；完整用法与资源上限见 [开发指南](docs/开发指南.md#program-pages)。固化页面需要板端声明 `standalone_page_program=true`，仅升级 SDK 不会升级固件。
 
 [SDK 0.9.0 发布页](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0) 继续提供原 SDK 附件；原教学固件 0.8.0 从 [v0.8.3 教学预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.8.3) 获取。这些公开附件不包含新页面能力。本地 0.10.0 / 0.9.0 尚未发布，教学固件通过 USB 安装与恢复，沿用现有分区，见 [本地固件恢复](docs/教学固件本地恢复.md)。使用完整工程时，运行一次 [安装Python环境.cmd](安装Python环境.cmd)，所有示例共用根目录 `.venv`。原兼容名称与 0.9.1 增加的电脑端 AI 任务控制继续保留。
 

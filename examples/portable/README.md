@@ -35,6 +35,9 @@
 | [26_default_pages.py](26_default_pages.py) | 同上：显式生成默认三页，替换第2页、追加第4页，再编排主流程；不修改原robot.pages页面包。 |
 | [27_restore_defaults.py](27_restore_defaults.py) | SDK0.10.1 / 固件0.9.1。默认只读查询；改ACTION后清课程数据并重启，KEEP_WIFI/BOOT_ORIGINAL分别选择保留网络或启动原教学镜像。 |
 | [28_ai_pages_clock.py](28_ai_pages_clock.py) | SDK0.11.0 / 固件0.10.0。默认打印模型；--run保存网络、NTP与新Program，自动两次文字提问、四页实时切换、板端跨页秒数和分段回答播报；旧Program备份到报告目录。 |
+| [29_wireless_setup.py](29_wireless_setup.py) | SDK0.12.0.dev0 / 固件0.11.0-dev主从角色：ESP-NOW只读状态或显式保存配对；两端同密钥/信道，保存后手动复位。 |
+| [30_wireless_gpio.py](30_wireless_gpio.py) | 同上：主机USB控制从机外接GPIO，顶部TEST分别选LED、按钮、ADC1或PWM；会实际改变输出，两种承载共用。 |
+| [31_wireless_lan_setup.py](31_wireless_lan_setup.py) | 同上：局域网只读状态、显式保存对端IPv4/密钥/端口，或USB配网；configure后复位再wifi，使用本机环境变量。 |
 | [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
@@ -48,3 +51,6 @@
 Program只保存允许的设备流程。25～26的页面函数在电脑构建时执行一次，板上保存绘图数据及变量定义，不执行Python函数，也不把电脑Turtle、音频、图片或AI一起固化。save默认loop=False/autostart=False；示例12/14明确选择True。schema2的loop=False保持当前页及后台变量，schema1有限流程仍结束清理。变量运行值只在RAM，不每周期写NVS，start/重启回初值。连接普通Robot会接管停止固化；只读连接不接管；close不自动恢复，下次重启按enabled策略执行。基础固化需0.6以上固件，新页面需0.9.0能力；以后修改支持流程只需重新save。见 [程序固化](../../docs/开发指南.md#15-程序固化通电后独立运行)、[固化页面与变量](../../docs/开发指南.md#program-pages) 和 [本地固件恢复](../../docs/教学固件本地恢复.md)。
 
 `flow.pages` 最多8页、8变量，页面绘图与主流程共用3072字节/64步骤预算；`robot.pages` 是另一个最多4页、32控件的页面包。25～26默认仅构建并打印模型；改为`ACTION='save'`时才会备份并替换单个保存Program；不会因此更新固件、重写分区或发布内容。屏幕位置、颜色、字段擦除与断电独立运行仍需目标实板观察。
+
+
+29～31仅属于 `codex/wireless-multidevice` 开发分支，教学 `main` 保持原基线。先按[双板测试](../../docs/多设备无线主从测试.md)分别构建/核对 master、slave，一主一从使用两块同款N16R8。两板都插电脑时显式COM，不用AUTO。远端首版只支持普通GPIO、ADC1和PWM，不开放舵机/屏幕/音频/配置/恢复/Program；从机已有映射继续占脚，维护状态需先通过本机USB显式退出。新分支native/SDK等自动化、30个portable文件AST语法及独立只读复审通过，master/slave/standalone最终目标编译通过；实际无线HAL与实板/实物结果见[验证表](../../docs/多设备无线主从测试.md#验证记录)。不以应用回执代替LED、波形或电压验收。

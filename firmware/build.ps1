@@ -2,6 +2,7 @@ param(
     [string]$ArduinoCli = 'arduino-cli',
     [ValidateSet('uart', 'native-usb')][string]$Transport = 'native-usb',
     [ValidateSet(38, 48)][int]$BuiltinRgbPin = 48,
+    [ValidateSet('standalone', 'master', 'slave')][string]$WirelessRole = 'standalone',
     [string]$BuildDirectory = '',
     [string]$Esptool = (Join-Path $env:LOCALAPPDATA 'Arduino15/packages/esp32/tools/esptool_py/5.3.1/esptool.exe')
 )
@@ -9,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if (!$BuildDirectory) {
     $buildName = if ($BuiltinRgbPin -eq 48) { $Transport } else { "$Transport-rgb$BuiltinRgbPin" }
+    if ($WirelessRole -ne 'standalone') { $buildName += "-$WirelessRole" }
     $BuildDirectory = Join-Path $projectRoot "build\$buildName"
 }
 $installedCores = & $ArduinoCli core list --format json | ConvertFrom-Json
@@ -34,7 +36,9 @@ foreach ($name in $displayDependencies.Keys) {
 }
 $cdc = if ($Transport -eq 'native-usb') { 'cdc' } else { 'default' }
 $fqbn = "esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=$cdc,FlashSize=16M,PartitionScheme=fatflash,PSRAM=opi"
-$compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin", '--library', $jsonLibrary.library.install_dir)
+$wirelessRoleNumber = switch ($WirelessRole) { 'master' { 1 } 'slave' { 2 } default { 0 } }
+$wirelessFlags = if ($WirelessRole -eq 'standalone') { '' } else { " -DAI_MAKER_WIRELESS_ROLE=$wirelessRoleNumber" }
+$compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin$wirelessFlags", '--library', $jsonLibrary.library.install_dir)
 foreach ($directory in $displayLibraries) { $compileArguments += @('--library', $directory) }
 $compileArguments += (Join-Path $PSScriptRoot 'ai_maker_s3')
 & $ArduinoCli @compileArguments
@@ -52,15 +56,20 @@ $merged = Join-Path $BuildDirectory 'ai_maker_s3.ino.merged.bin'
 if ($LASTEXITCODE -ne 0) { throw 'The blank-board reference image could not be built.' }
 @('0x0 ai_maker_s3.ino.bootloader.bin', '0x8000 ai_maker_s3.ino.partitions.bin', '0x10000 ai_maker_s3.ino.bin') | Set-Content -LiteralPath (Join-Path $BuildDirectory 'flash_args') -Encoding ascii
 New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
+$wirelessModes = @()
+if ($WirelessRole -ne 'standalone') { $wirelessModes = @('espnow', 'lan') }
 $manifest = [ordered]@{
     firmware_family = 'ai-maker-s3'
-    firmware_version = '0.10.0'
+    firmware_version = '0.11.0-dev'
     protocol_version = 1
     fqbn = $fqbn
     core_version = '3.3.12'
     arduinojson_version = '7.4.3'
     display_dependencies = $displayDependencies
     transport = $Transport
+    wireless_role = $WirelessRole
+    wireless_modes = $wirelessModes
+    wireless_peer_limit = if ($WirelessRole -eq 'standalone') { 0 } else { 1 }
     builtin_rgb_pin = $BuiltinRgbPin
     partition_layout = 'class-16m-factory-dual-ota-v1'
     factory_offset = '0x10000'

@@ -1,6 +1,8 @@
 # AI 小创客本地 Python SDK
 
-最新 SDK 为 **0.11.0**。国内下载入口：[阿里云 SDK 下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)，提供wheel、含安全示例/文档和pyserial的基础离线ZIP以及SHA256校验值。基础接口保留旧固件兼容；交互页面、音频协作和板端网络时钟需要教学固件 **0.10.0** 对应能力，SDK不会自动刷写固件。
+本分支 SDK 为 **0.12.0.dev0**，通过 `robot.wireless` 控制 ESP-NOW 或局域网 UDP 从机的 GPIO/ADC1/PWM，需专用 master/slave 固件 **0.11.0-dev**，见[双板测试说明](../../docs/多设备无线主从测试.md)。从工程根目录运行 `python -m pip install -e "./sdk/python[drawing]"` 安装开发源码；本分支尚未发布，无线实板待验证。
+
+稳定教学 SDK 为 **0.11.0**。国内下载入口：[阿里云 SDK 下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)，提供wheel、含安全示例/文档和pyserial的基础离线ZIP以及SHA256校验值，不包含新无线能力。基础接口保留旧固件兼容；交互页面、音频协作和板端网络时钟需要教学固件 **0.10.0** 对应能力，SDK不会自动刷写固件。
 
 `robot.restore_defaults()`默认全清课程数据及Wi-Fi并重启，`keep_wifi=True`保留网络，`boot_original=True`可选预装原教学镜像，需要固件0.9.1对应能力。固化页面/后台整数需要0.9.0的`standalone_page_program`。详见[开发指南](../../docs/开发指南.md)。
 

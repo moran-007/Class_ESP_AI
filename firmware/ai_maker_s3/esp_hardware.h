@@ -4,6 +4,7 @@
 #include "board_display.h"
 #include "board_audio.h"
 #include "board_clock.h"
+#include "board_wireless.h"
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -44,13 +45,20 @@ class EspHardware final : public Hardware {
   bool finishAudioPlayback() override { return audio_.finishPlayback(); }
   bool stopAudioIO() override { return audio_.stopIO(); }
   bool releaseAudio() override { return audio_.release(); }
-  bool wifiAvailable() const override { return true; }
+  bool wifiAvailable() const override { return !wireless_.usesEspNow(); }
   bool loadWifi(std::string& profile) override;
   bool saveWifi(const std::string& profile) override;
   bool stopWifi() override;
   bool startWifi(const std::string& ssid, const std::string& password) override;
   std::string wifiIp(const std::string& ssid) override;
-  bool clockAvailable() const override { return true; }
+  bool wirelessAvailable() const override;
+  std::string wirelessStatus() const override { return wireless_.status(); }
+  bool saveWirelessProfile(const std::string& profile) override;
+  bool wirelessExchange(const std::string& request, std::string& response, std::string& error) override {
+    return wireless_.exchange(request, response, error);
+  }
+  void serviceWireless(DeviceCore& device) { wireless_.service(device); }
+  bool clockAvailable() const override { return wifiAvailable(); }
   bool loadClock(std::string& settings) override;
   bool saveClock(const std::string& settings) override;
   bool applyClock(const ClockSpec& spec) override { return clock_.configure(spec); }
@@ -75,6 +83,7 @@ class EspHardware final : public Hardware {
   BoardDisplay display_;
   BoardAudio audio_;
   BoardClock clock_;
+  BoardWireless wireless_;
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
   bool attach(int pin, bool servo);
 };

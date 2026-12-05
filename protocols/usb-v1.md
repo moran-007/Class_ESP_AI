@@ -23,6 +23,9 @@ V0.2.1 将 UART 与原生 HWCDC 的接收缓冲统一设置为 8192 字节，覆
 | device.status | {} | session_active, maintenance, storage_fault, config_revision, gpio 数组, servos 数组, led |
 | pins.list | {} | pins 数组，每项 pin/input/output/adc/reserved/owner |
 | config.get | {} | revision, config（schema_version=1，servos 数组） |
+| wireless.status | {} | 专用主从固件的角色、传输、配对地址及驱动状态；无需会话，不返回密钥 |
+| wireless.configure | {mode,peer,key,channel,port} | saved:true,reboot_required:true；会话内保存，下次手动复位生效 |
+| wireless.request | {request:完整v1请求} | response:从机完整v1回执；需要主机会话且受维护/固化占用检查 |
 | session.open | {} | session_id, lease_ms=6000；使用请求顶层 session_id |
 | session.heartbeat | {} | lease_ms |
 | session.close | {} | closed:true |
@@ -41,7 +44,9 @@ V0.2.1 将 UART 与原生 HWCDC 的接收缓冲统一设置为 8192 字节，覆
 | servo.move | {device:字符串,angle:整数} | state:"commanded",angle,position_verified:false |
 | servo.release | {device:字符串} | released:true |
 
-device.info/status、pins.list、config.get 不要求会话，其余要求与已打开会话一致；另一会话打开时报 DEVICE_BUSY，过期会话须重新打开。心跳每 1 秒建议一次；设备过期 6 秒释放 GPIO 与 PWM，撤销舵机脉冲。释放信号不切断舵机电源，不保证机械负载安全。SDK 断连不自动重新执行动作。
+device.info/status、pins.list、config.get、wireless.status 不要求会话，其余要求与已打开会话一致；另一会话打开时报 DEVICE_BUSY，过期会话须重新打开。心跳每 1 秒建议一次；设备过期 6 秒释放 GPIO 与 PWM，撤销舵机脉冲。释放信号不切断舵机电源，不保证机械负载安全。SDK 断连不自动重新执行动作。
+
+无线能力是可选扩展，`device.info.capabilities.wireless_bridge` 仅专用 master/slave 构建为 true，普通 standalone 为 false。详细字段、操作白名单、独立远端会话及两种无线承载见 [wireless-v1](wireless-v1.md)。嵌套后 USB 行仍不能超过 4096 字节。
 
 会话活动时每次有效身份的操作续租；显式心跳避免长时间无命令时掉线。会话到期、关闭、维护与 outputs.stop 均将 GPIO 恢复输入（高阻）并撤销 LEDC；关闭后配置仍保留。
 

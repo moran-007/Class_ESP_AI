@@ -96,6 +96,10 @@ class Hardware {
   virtual bool stopWifi() { return false; }
   virtual bool startWifi(const std::string&, const std::string&) { return false; }
   virtual std::string wifiIp(const std::string&) { return ""; }
+  virtual bool wirelessAvailable() const { return false; }
+  virtual std::string wirelessStatus() const { return ""; }
+  virtual bool saveWirelessProfile(const std::string&) { return false; }
+  virtual bool wirelessExchange(const std::string&, std::string&, std::string&) { return false; }
   virtual bool clockAvailable() const { return false; }
   virtual bool loadClock(std::string&) { return false; }
   virtual bool saveClock(const std::string&) { return false; }
@@ -208,6 +212,7 @@ class DeviceCore {
   void startWifi(const WifiProfile& profile, uint32_t now_ms);
   void failWifi(const char* error, uint32_t now_ms);
   void dispatchWifi(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);
+  void dispatchWireless(const std::string& op, JsonObjectConst args, JsonDocument& response);
 
   ClockSpec clock_spec_;
   bool clock_saved_ = false;

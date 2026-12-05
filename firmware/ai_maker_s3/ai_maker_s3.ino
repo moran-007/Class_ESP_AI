@@ -21,6 +21,7 @@ void setup() {
 
 void loop() {
   device.tick(millis());
+  hardware.serviceWireless(device);
   // Bound RX work so continuous malformed input cannot starve lease expiry.
   size_t budget = 256;
   while (budget-- && Serial.available()) {
