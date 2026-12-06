@@ -99,6 +99,8 @@ class Hardware {
   virtual bool wirelessAvailable() const { return false; }
   virtual std::string wirelessStatus() const { return ""; }
   virtual bool saveWirelessProfile(const std::string&) { return false; }
+  virtual std::string loadWirelessIndicator() { return ""; }
+  virtual bool saveWirelessIndicator(const std::string&) { return false; }
   virtual bool wirelessExchange(const std::string&, std::string&, std::string&) { return false; }
   virtual bool clockAvailable() const { return false; }
   virtual bool loadClock(std::string&) { return false; }
@@ -121,6 +123,8 @@ class DeviceCore {
   void begin();
   std::string process(const std::string& line, uint32_t now_ms);
   void tick(uint32_t now_ms);
+  // Called from the main-loop wireless service; never from a radio callback.
+  void updateWirelessIndicator(bool connected, bool traffic, uint32_t now_ms);
   static bool validPin(int pin);
   static bool reservedPin(int pin);
   static bool adcPin(int pin);
@@ -213,6 +217,24 @@ class DeviceCore {
   void failWifi(const char* error, uint32_t now_ms);
   void dispatchWifi(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);
   void dispatchWireless(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  struct WirelessIndicatorSpec {
+    enum class Mode { Off, Rgb, Gpio };
+    Mode mode = Mode::Off;
+    int pin = -1, brightness = 8;
+    std::array<int, 3> connected_color{{0, 8, 0}}, traffic_color{{0, 0, 8}};
+  } wireless_indicator_;
+  bool wireless_indicator_connected_ = false, wireless_indicator_traffic_ = false;
+  bool wireless_indicator_pin_attached_ = false;
+  int wireless_indicator_output_ = -1;
+  std::string wireless_indicator_error_;
+  void loadWirelessIndicator();
+  bool parseWirelessIndicator(JsonObjectConst args, WirelessIndicatorSpec& spec) const;
+  bool wirelessIndicatorPin(int pin) const;
+  bool wirelessIndicatorConflict(const WirelessIndicatorSpec& spec) const;
+  bool programIndicatorConflict(const ProgramModel& model) const;
+  bool applyWirelessIndicator();
+  bool releaseWirelessIndicator();
+  void writeWirelessIndicatorInfo(JsonObject target) const;
 
   ClockSpec clock_spec_;
   bool clock_saved_ = false;

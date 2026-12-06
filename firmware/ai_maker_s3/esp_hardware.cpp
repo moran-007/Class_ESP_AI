@@ -38,6 +38,16 @@ bool EspHardware::saveWirelessProfile(const std::string& profile) {
       preferences_.putString("wireless", profile.c_str()) == profile.size();
 }
 
+std::string EspHardware::loadWirelessIndicator() {
+  if (!storage_ready_) return "storage unavailable";
+  return preferences_.getString("wireless_led", "").c_str();
+}
+
+bool EspHardware::saveWirelessIndicator(const std::string& settings) {
+  return storage_ready_ && settings.size() <= 256 &&
+      preferences_.putString("wireless_led", settings.c_str()) == settings.size();
+}
+
 bool EspHardware::resetUserData(bool keep_wifi) {
   // A transient startup replay failure must not prevent an explicit retry.
   // Normal load/save remains blocked until the complete reset succeeds.

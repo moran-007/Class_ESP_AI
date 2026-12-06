@@ -1,6 +1,6 @@
 # AI小创客本地固件与Python SDK
 
-本分支为 **SDK 0.12.0.dev0 / 固件 0.11.0-dev** 的多设备开发版本，支持两块同款 S3 的 ESP-NOW 或路由器局域网 UDP 主从普通引脚实验，见[配对与分项测试](docs/多设备无线主从测试.md)。原教学内容保存在 `main` 提交 `3e239f3`（SDK 0.11.0 / 固件 0.10.0）；下方公开下载不包含本分支的新通信能力。无线实板及外设效果待验证。
+本分支为 **SDK 0.12.0.dev5 / 固件 0.11.0-dev.6** 的多设备开发版本，增加[持续互通指示灯](examples/portable/41_wireless_indicator.py)，支持两块同款 S3 的 ESP-NOW 或路由器局域网 UDP 主从实验。可用 `从机.pages.show/text` 切换已有页面、更新文字，或 `从机.display.text` 直接绘字，见[无线屏幕示例](examples/portable/40_wireless_screen.py)。当前LAN使用v2，两板须同步升级；ESP-NOW保留v1。保留 `NOW`、`ip1`～`ip16`、`配对码`、`配对` 和 `从机(编号)` 简写；编号只预留未来配置，现固件一次仍只控制一个从机。见[测试入口](tests/wireless/README.md)和[完整步骤](docs/多设备无线主从测试.md)。原教学内容保存在 `main` 提交 `3e239f3`（SDK 0.11.0 / 固件 0.10.0）；公开下载不包含本分支的新通信能力，实物结果与软件回执分别记录。
 
 [AI页面/音频/板端计时与网络时钟联动示例](examples/portable/28_ai_pages_clock.py)、`robot.restore_defaults()` 与此前教学接口继续保留，见[开发指南](docs/开发指南.md)和[本地恢复](docs/教学固件本地恢复.md)。在本分支目录用 `python -m pip install -e "./sdk/python[drawing]"` 安装开发源码；主从固件分别编译，配置后手动复位，SDK 不会自动刷板。
 

@@ -1,6 +1,6 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
-多设备分支新增 SDK `0.12.0.dev0` / 固件 `0.11.0-dev` 的 `robot.wireless`，用于同款双 S3 的 ESP-NOW 或 LAN/UDP 常规引脚控制；见[无线主从 API](#19-robotwireless无线主从常规引脚)。教学 `main` 与原接口兼容范围保留。
+多设备分支最新SDK `0.12.0.dev3` / 两板固件 `0.11.0-dev.4` 新增受限远端屏幕与页面运行时接口，见[屏幕API](#wireless-screen-api)。`NOW/ip1～ip16/配对码/配对/从机` 编号简写、`node.led`及既有 `robot.wireless` API继续保留，见[编号简写](#wireless-shortcuts-api)、[无线主从 API](#19-robotwireless无线主从常规引脚)及[直接测试入口](../tests/wireless/README.md)。教学 `main` 保持原样。
 
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。
 
@@ -502,9 +502,46 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 实现状态：任务控制、回调扩展、本地取消、纯麦克风和逐段播放由 SDK 0.9.1 实现，沿用原网关和固件，不要求升级教学固件。自动化检查是否通过以 [验证记录](verification.md) 为准；真实录音、出声和取消时的实物表现仍待本轮接线确认。
 
 
-## 19. robot.wireless：无线主从常规引脚
+<a id="19-robotwireless无线主从常规引脚"></a>
 
-需多设备开发分支 SDK `0.12.0.dev0`、固件 `0.11.0-dev` 的 `wireless_bridge=true`。一主一从，两块同款 ESP32-S3-WROOM-1 N16R8 分别构建 `master` / `slave`；不把主机硬件能力当成从机能力。两种承载选择其一，远端引脚 API 相同。
+## 19. robot.wireless：无线主从引脚与屏幕
+
+基础状态/引脚接口最低需要多设备分支 SDK `0.12.0.dev0`、固件 `0.11.0-dev` 的 `wireless_bridge=true`；`node.led` 最低需 SDK `0.12.0.dev1` 和两板固件 `0.11.0-dev.1`；35/36简写和38/39需SDK `0.12.0.dev2`。新增远端 `display/pages` 最低需SDK `0.12.0.dev3` 与两板固件 `0.11.0-dev.2` 的 `wireless_display=true`；LAN v2最低dev.3，当前推荐两板dev.4修正冷屏预算，详见[19.2](#wireless-screen-api)。一主一从，两块同款 ESP32-S3-WROOM-1 N16R8 分别构建 `master` / `slave`；不把主机硬件能力当成从机能力。两种承载选择其一，远端 API 相同。
+
+<a id="wireless-shortcuts-api"></a>
+
+### 19.1 Robot无线编号简写（SDK 0.12.0.dev2）
+
+以下是SDK0.12.0.dev2加入的电脑端RAM预设，不增加固件协议帧，当前0.11.0-dev.4仍是单peer主从；1～16为预设编号，当前仍只允许一个活动从机，不代表1对多已实现，不用于给本板配置静态IP。既有 `wireless.configure/status/node` 全部保留。
+
+| 接口 | 参数、返回、限制 |
+|---|---|
+| `xxx.mac()` | 查询本板STA MAC，返回字符串；只读可用。 |
+| `xxx.ip()` | 查询本板当前路由器IPv4字符串；ESP-NOW模式或无可用IP返回 `""`，不修改网络。 |
+| `xxx.NOW(mac, *, index=1, channel=6)` | 仅RAM设置该编号ESP-NOW目标，返回MAC字符串；组号1～16整数，channel1～13；不保存或直接联网。 |
+| `xxx.ip1(address=None, *, port=8765)` ～ `xxx.ip16(...)` | 有address时仅RAM设置对应编号LAN目标并返回地址；省略address时读该槽，未设置或该组当前为NOW时返回 `""`。含ip2～ip15，16组各自独立。 |
+| `xxx.ip(index, address=None, *, port=8765)` | 通用IP槽操作，index为1～16整数；含义同ip1～ip16。只有无index的ip()查询本板IP。 |
+| `xxx.配对码(code=None, *, index=1)` / `pairing_code(...)` | 省略code在该组生成一次32hex码，传code设置该组共同码；返回码字符串，SDK不写日志。两端须用同码；不能两板分别生成。组间码互不覆盖。 |
+| `xxx.配对(index=1)` / `pair(...)` | 仅保存所选完整组到现有单peer固件；一次最多发一条configure，返回saved/reboot_required。任何发送尝试后消费该组码并阻止同对象再次配对()/pair或打开从机，须close、手动RESET、重连；原wireless.configure按兼容行为保留。无自动start/复位/重试。 |
+| `xxx.从机(index=None)` | 委托wireless.node；显式index先核对RAM组与活动mode/peer/channel或port，不匹配拒绝，不误控旧peer。无index兼容旧接口；有组1预设时按组1核对。 |
+
+每组独立持有mode、peer、channel、port和key；设置组1不改变组2。同组最后一次NOW或ip地址设置决定mode，切换NOW/LAN保留该组key。pair默认组1，只消费所选组key，不从NVS补全缺少的地址/码，其他组码保留。所有地址setter与码生成/设置拒绝只读连接及活动从机；mac、本机ip和IP槽getter只读可用。RAM地址保留供读取，close或恢复导致本地断开时清除；恢复被板端明确拒绝则保留暂存；配对码发送后已消费，不允许靠重复调用重发。缺地址/缺码或非法组号等为参数/状态拒绝，准备完整前不发送配置。失败或超时可能只一板保存，关闭后重新完成双端流程；保存与重启后的闪灯不能在同一段连接立即连用。
+
+```python
+from ai_robot import Robot
+
+with Robot(port="COM5") as xxx:
+    xxx.ip1("192.168.1.102")
+    xxx.ip2("192.168.1.103")
+    xxx.ip16("192.168.1.116")
+    print(xxx.ip1(), xxx.ip2(), xxx.ip16())
+```
+
+双端同码写法为 `code = a.配对码(index=1)`、`b.配对码(code, index=1)`，设置双方NOW或IP目标后 `a.配对(1)`、`b.配对(1)`；不打印code。手动复位并重新连接后，`xxx.NOW(mac)`或`xxx.ip1(ip)`只设RAM目标，再 `with xxx.从机(1) as node:` 控制。完整短例见[38](../examples/portable/38_short_pair_now.py)、[39](../examples/portable/39_short_pair_lan.py)，参数用途与分阶段说明见[开发指南](开发指南.md#wireless-shortcuts)。
+
+真正1对多仍待固件peer表、逐节点会话/超时/序号、寻址与测试；当前编号预设不能打开两个node。38/39示例脚本在双端保存成功后另外显式start，pair本身不自动start。
+
+前轮dev2仅电脑SDK改变，固件与协议保持不变，无需重编、当轮未重编，沿用此前0.11.0-dev.1主从产物/分区。最终SDK运行290项OK（跳过1项历史quick）、配置20项、编辑器6项、focused48项（20简写+18无线+10例程）通过，全部38个portable文件AST及文档链接/diff检查通过；独立API/秘密/并发/恢复锁序与38/39审查无阻断项。当时新分支独立venv更新editable SDK0.12.0.dev2并确认本src路径，教学SDK0.11.0不变。当轮实板/实物待确认，1对多固件与收发尚未实现/验证，physical_verified=False保持原义。
 
 | 接口 | 参数、返回与行为 |
 |---|---|
@@ -517,8 +554,11 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 | `node.digital.read(pin)` / `write(pin, value)` / `release(pin)` | 读返回 0/1；写 value 为 0/1 整数，返回应用回执；释放恢复输入高阻。`gpio.read/write/release` 同义。输出读为指令值，不是电气测量。 |
 | `node.analog.set(pin)` / `read(pin)` | 设为普通输入，读返回 12 位 0～4095 原始值；无线 ADC 首版限制 GPIO1～10，仍拒绝保留或已占用引脚。`node.adc.read(pin)` 同义。 |
 | `node.pwm.set(pin)` / `write(pin, duty)` | 占空比 0～100 整数，默认 1 kHz；`set_duty` 为 write 别名。返回远端应用回执，PWM 不是真正模拟电压。 |
-| `node.stop()` | 请求从机停止并释放会话控制的运行输出，返回停止回执；不切断外设供电。 |
-| `node.close()` / 上下文退出 | 停止子心跳并尽力关闭从机会话；主机关闭也清理子节点。失联后从机独立执行 6 秒租约释放。 |
+| `node.led.set(*, red=0, green=0, blue=0)` / `set_rgb(...)` | 新增于SDK0.12.0.dev1/固件0.11.0-dev.1。分量为0～32整数，控制从机板载RGB，不改变主机本地灯。返回red/green/blue、`state="commanded"`、`physical_verified=False`。 |
+| `node.led.color(name, brightness=16)` / `set_color(...)` | name为red/green/blue/yellow/white/off，brightness为0～32整数；复用同一led.set命令和回执。 |
+| `node.led.off()` | 熄灭从机板载灯，返回命令回执；没有光学反馈。 |
+| `node.stop()` | 请求从机停止会话控制的运行输出，熄灭板载RGB、释放显示和GPIO/PWM，返回停止回执；不切断外设供电。 |
+| `node.close()` / 上下文退出 | 停止子心跳并尽力关闭从机会话；主机关闭也清理子节点。关闭或从机独立执行6秒租约后熄灭板载RGB并释放显示及普通输出；默认页按原设置恢复。 |
 
 ESP-NOW 的两端 peer 互填对方 STA MAC，并用同密钥、同信道；专用模式暂停路由器配网和网络时钟，保留原网络凭据。LAN 的两端连接同一可互访网络，peer 互填对方固定/预留 IPv4，密钥和 UDP 端口相同。从 ESP-NOW 切为 LAN，先 configure 保存并复位，再通过原 `setwifi()` 配网。更换配置后不自动迁移原远端会话。恢复课程数据会清除无线配对；`keep_wifi=True` 仅保留路由器凭据。
 
@@ -535,6 +575,95 @@ with Robot(port="COM5") as master:
 
 代码会驱动从机 GPIO12 外接 LED。完整配置与分项 GPIO 示例见 [29](../examples/portable/29_wireless_setup.py)、[30](../examples/portable/30_wireless_gpio.py)、[31](../examples/portable/31_wireless_lan_setup.py)。主机或从机若处于维护模式，先由该板 USB 显式退出维护；原映射和引脚资源保护不变。
 
-非法参数为 `ValueError`；旧固件/不可用能力为 `UnsupportedCapability` 或明确板端拒绝；远端核心错误以 `DeviceError` 原 code 传回。超时表示动作结果未知，不自动重发、重连或换承载重发。同一从机本地 USB 与无线控制互斥；仅只读查询可以共存。首版不开放远端 servo/display/audio/config/restore/Program，不录制无线动作；局域网承载不提供应用数据保密。
+非法参数为 `ValueError`；旧固件/不可用能力为 `UnsupportedCapability` 或明确板端拒绝；远端核心错误以 `DeviceError` 原 code 传回。超时表示动作结果未知，不自动重发、重连或换承载重发。同一从机本地 USB 与无线控制互斥；仅只读查询可以共存。当前屏幕仅开放[19.2](#wireless-screen-api)运行时白名单，不开放远端servo/audio/config/restore/Program，不录制无线动作；局域网承载不提供应用数据保密。
 
-实现状态：双角色、ESP-NOW/LAN承载与从机常规引脚接口已实现。native全回归、SDK运行259项（跳过1项历史quick）、配置20项、编辑器6项、portable语法/文档链接及独立只读复审通过；ESP32-S3 master/slave/standalone最终编译通过。实际 HMAC/无线回调/UDP HAL未运行，两块实板与实物验证待完成，回执不改写 `physical_verified=False`。可信课堂配对与此前未见过的旧签名请求边界见[无线协议](../protocols/wireless-v1.md)；软件、角色编译及实物分项结果见[双板测试](多设备无线主从测试.md#验证记录)。
+32查询本板MAC/IP；33隐藏输入密码，只有saved、connected和非空IP同时满足才打印本次成功的IP；两者可用已保存屏幕映射临时显示15秒，不改接线或保存脱机页面。屏幕显示和配网会取得本板USB控制会话，不能和该板的无线控制并行，退出后再无线闪灯。
+
+34一次性双USB配对只需明确两COM与MODE，自动读地址、内存生成共同随机密钥并保存两端，不打印或写电脑文件；双端成功后显式退出维护，手动复位后生效。35/36分别只改目标MAC/IP闪从机板载绿/蓝灯三次，检查保存peer一致，不自动更换配对；AUTO要求电脑只有一个USB候选。37为可选外接GPIO12灯。LAN在ESP-NOW活动模式下须先31显式配置规划/实际IP的LAN模式并复位，再33联网、34读实际IP配对。完整入口见[无线灯测试](../tests/wireless/README.md)。
+
+前轮dev1的远端灯与简化示例已实现。native全回归、SDK运行269项（跳过1项历史quick）、配置20项、编辑器6项、独立环境27项无线/例程focused检查、9项例程流程检查、36个portable文件AST与文档链接通过；远端RGB协议和双端配对独立审查无阻断项。master/slave真实目标编译、最终源码一致性和产物SHA256核对通过；standalone当轮未重编。当轮实际无线HAL及实板灯光、屏幕与失联效果待确认，未刷写、未发布。0.11.0-dev不接受远端led.set/led.off，两板最低需0.11.0-dev.1；dev1当轮未改变其他远端白名单限制。
+
+当前运行新脚本需在新分支独立 `.venv` 安装editable SDK0.12.0.dev3，pyserial使用3.5；选择该工作目录 `.venv/Scripts/python.exe`，避免导入教学main仍保留的SDK0.11.0。
+
+此前dev0实现状态：双角色、ESP-NOW/LAN承载与从机常规引脚接口已实现。native全回归、SDK运行259项（跳过1项历史quick）、配置20项、编辑器6项、portable语法/文档链接及独立只读复审通过；ESP32-S3 master/slave/standalone最终编译通过。实际 HMAC/无线回调/UDP HAL当轮未运行，两块实板与实物验证当轮待完成，回执不改写 `physical_verified=False`。可信课堂配对与此前未见过的旧签名请求边界见[无线协议](../protocols/wireless-v1.md)；软件、角色编译及实物分项结果见[双板测试](多设备无线主从测试.md#验证记录)。
+
+<a id="wireless-screen-api"></a>
+
+### 19.2 从机屏幕运行时接口（SDK 0.12.0.dev3 / 固件 0.11.0-dev.4）
+
+屏幕白名单最低为0.11.0-dev.2，LAN v2最低为0.11.0-dev.3；当前推荐两板使用0.11.0-dev.4修正屏幕冷初始化预算，LAN主从须使用相容的v2固件，不能与LAN v1混用，不自动降级、换承载或重发。ESP-NOW仍使用v1；SDK接口名称与参数保持相同。
+
+dev.4仅将 `pages.show/pages.text/display.begin/session.close` 的一次总无线交换预算设为1800ms，其余操作仍1000ms，SDK默认USB超时保持2秒。pages.text故障恢复和关闭会话重建默认页也可能走屏幕初始化；延长的是明确有界的等待，不自动重试动作。dev.3原1000ms预算的首次切页超时保留在[验证记录](多设备无线主从测试.md#验证记录)。
+
+用途是按从机已保存的屏幕接线显示文字、切换已保存页面，不配置屏幕或传输页面包。主机和从机都需 `wireless_display=true`，从机另须声明相应 `display/pages` 能力；旧角色固件只支持本地屏幕时仍明确抛 `UnsupportedCapability`，两板均须更新。ST7735s 160×128 本轮接线直接复用，不改NVS或Program。
+
+| 接口 | 参数、返回与限制 |
+|---|---|
+| `node.display.begin()` | 无参数，按已有屏幕映射初始化，返回从机应用结果字典；未配置或维护模式不自动修复。 |
+| `node.display.fill(color="black")` / `clear(color="black")` | 清当前画面，`clear`仅为fill别名，不清除页面文件。color为black/white/red/green/blue/yellow/cyan/magenta颜色名、0～65535的RGB565整数，或各分量0～255的(R,G,B)元组；text同义。 |
+| `node.display.text(text, x=0, y=0, color="white")` | text为1～192个UTF-8字节，允许换行、不含其他控制字符；x/y为0～319整数，板端进一步按旋转后屏幕范围校验。160×128横屏为x=0～159、y=0～127；先begin。 |
+| `node.display.brightness(percent)` | percent为0～100整数；仅已保存GPIO背光映射时可用，不保存本次亮度为新配置。 |
+| `node.display.release()` | 释放显示输出，保留型号、IO映射和页面文件，不切断外部电源。 |
+| `node.pages.info()` | 无参数，返回保存状态、页面摘要、大小/校验、默认页等信息字典；不下载页面内容。 |
+| `node.pages.show(id="home")` | 显示保存的页面，清除全部RAM文字覆盖；要求该页存在且尺寸匹配当前屏幕。id以ASCII字母开头，只含字母/数字/下划线，最长24字符。 |
+| `node.pages.text(id, text)` / `set_text(id, text)` | id是当前页已有的**文字控件ID**；格式同页面ID。text为1～192个UTF-8字节，允许换行。须先show；返回命令回执。只在RAM覆盖，下一次show清除，不写页面包或Program。 |
+
+示例会改变从机屏幕，先完成双端LAN配对；只改主机COM、从机IP和已有的页面/控件ID。ESP-NOW时改用 `master.NOW(从机MAC, index=1)` 选择既有配对目标。
+
+```python
+from ai_robot import Robot
+
+with Robot(port="COM5") as master:
+    master.ip1("192.168.3.247")
+    with master.从机(1) as slave:
+        slave.pages.show("home")
+        slave.pages.text("status", "主机发来的文字")
+        master.wait(2)
+        slave.pages.show("status")
+        slave.pages.set_text("status", "状态页文字")
+        master.wait(2)
+```
+
+完整[40号例程](../examples/portable/40_wireless_screen.py)另演示display.begin/clear/text。页面不存在、当前页没有指定文字控件分别返回 `DeviceError`（如 `DEVICE_NOT_FOUND`）；尺寸不匹配为 `CONFIG_INVALID`，维护状态为 `MAINTENANCE_REQUIRED`；驱动失败为 `HARDWARE_ERROR`，参数校验仍区分本机 `ValueError` 与板端 `INVALID_ARGUMENT`。没有GPIO背光时brightness被板端明确拒绝。返回的 `state="commanded"`、`physical_verified=False`只表示回执原义，没有光学反馈；超时动作不自动重发。
+
+仅提供上述facade，不开放 `display.configure/set/unconfigure`、rect/line/bitmap/image、页面upload/download/clear/startup，也不透传配置/恢复/Program/servo/audio。关闭、stop或租约到期会释放显示；原默认页启用时可能恢复，关闭时背光可能灭。本次显示不自动成为脱机画面；从机USB控制须等无线会话结束。实现、自动化/目标编译与本轮实板结果分别以[验证记录](多设备无线主从测试.md#验证记录)为准；人工确认另列，协议physical_verified=False保持原义。
+
+2026-12-06的COM5主/COM4从均已安装dev.4并完成app-only校验；SDK0.12.0.dev3、默认USB超时2秒的LAN检查17项全部通过：冷home为1.3124秒、热status为0.0991秒，两页文字与display.begin/clear/text回执通过，40次device.info及60秒保持通过。退出后从机display.active=False，符合原startup_enabled=False；配置hash/修订、页面CRC和Program策略保持。用户原话“切页和中文正常”仅确认这块ST7735s 160×128的切页与中文；退出/断链光学、引脚电气、ESP-NOW、其他屏幕和实际断电未确认。
+
+
+<a id="wireless-indicator-api"></a>
+
+### 19.3 持续互通指示（SDK 0.12.0.dev4 / 固件 0.11.0-dev.5）
+
+`robot.wireless.configure_indicator(mode="rgb", *, pin=None, brightness=8)` 只配置当前USB设备的系统灯；不是远端node接口，不发送配对码、不改变16组RAM地址。要求本地控制会话和maintenance=True；调用前显式maintenance.enter，成功后显式start。两板各配置一次，电脑退出后固件继续双向探测。默认off。
+
+| 参数/用法 | 含义与限制 |
+| --- | --- |
+| `mode="rgb"` | 板载RGB，brightness为整数1～32，默认8；pin必须省略。互通绿常亮，应用交互蓝闪150ms，离线灭 |
+| `mode="gpio", pin=12` | 空闲普通数字输出脚，高有效LED+限流电阻+GND；brightness使用默认8但不发送/不调光。互通HIGH，交互短LOW，离线LOW |
+| `mode="off"` | 关闭并释放旧指示灯；pin省略、brightness用默认8 |
+
+成功返回 `{"saved": True, "reboot_required": False, "indicator": {...}}`；不自动start、重启或重发。无wireless_indicator能力抛UnsupportedCapability；电脑非法参数抛ValueError，板端无效或保留脚报INVALID_ARGUMENT，占用报RESOURCE_CONFLICT，非维护报MAINTENANCE_REQUIRED，保存失败报STORAGE_ERROR。若设置已保存而旧灯释放失败，HARDWARE_ERROR明确提示新设置下次启动生效，旧运行时保留资源所有权且不驱动新脚；不能把这一失败当作完全未保存。灯驱动失败与通信离线分开报告。
+
+启用后灯资源专用，普通led/GPIO及冲突Program先明确拒绝；不能后台循环覆盖用户刚写的颜色。关闭指示后原灯光接口恢复原语义。屏幕/舵机/音频映射、Program文件和策略保持，系统灯配置使用独立NVS项。GPIO不支持低有效；不提供遥控器闪烁编码或多peer汇总。
+
+状态读取用 `robot.wireless.status()`：peer_connected为近期匹配探测应答确认的互通；peer_last_seen_ms为最近确认距今毫秒，未确认为None；traffic仅应用Request/Response交互，后台探测本身不闪；presence_error为独立探测错误。indicator含mode/pin/brightness/state/owner/error/physical_verified=False。双方每1秒探测、应答窗口600ms、4秒未确认离线；错误/迟到/重复应答不刷新在线计时，不影响应用序号、会话和去重状态。
+
+完整配置例程见[41_wireless_indicator.py](../examples/portable/41_wireless_indicator.py)，验证分层见[连接灯测试](多设备无线主从测试.md#wireless-indicator-test)。基础持续指示dev.5和自选颜色dev.6的自动化/三角色编译/独立审查及实板记录均已补齐；绿/蓝、黄/紫人工反馈单列，旧屏幕验证仍只作历史记录。
+
+
+### 19.4 自选连接灯颜色（SDK0.12.0.dev5 / 固件0.11.0-dev.6）
+
+完整签名为 `configure_indicator(mode="rgb", *, pin=None, brightness=8, connected_color=None, traffic_color=None)`。两色仅RGB模式可传，分别控制互通常亮、应用交互短闪；离线仍全黑。底层与普通LED共用纯颜色解析和writeLed驱动，配置不会调用普通led.color产生额外即时IO，led.set/color/别名的旧请求与错误保持。
+
+| 新参数 | 合同 |
+| --- | --- |
+| `connected_color=None` | 省略时按brightness生成绿；字符串red/green/blue/yellow/white/off采用与led.color相同的brightness；三元RGB tuple采用与led.set相同的绝对整数通道0～32 |
+| `traffic_color=None` | 省略时按brightness生成蓝；显式颜色规则同上，150ms脉冲时长不变 |
+
+显式参数需本机wireless_indicator_colors=True，旧FWdev.5没有此能力时UnsupportedCapability且不发配置；省略两色仍允许旧wireless_indicator能力。GPIO/off传任意非None颜色拒绝；不接受列表、RGB565、bool或浮点。颜色名精确小写，普通LED默认brightness=16/允许0的合同不变，指示配置brightness仍1～32。
+
+SDK将显式颜色编码为JSON对象 `{red,green,blue}`（三个键必需、0～32整数），Core严格验证、持久化normalize两色并在status.indicator中返回实际通道对象。brightness只生成缺省色/解析颜色名，显式tuple不再缩放。新颜色保存失败/清旧灯失败沿用19.3的错误和所有权合同；旧仅brightness记录继续读为原绿/蓝。直接编辑[41例程](../examples/portable/41_wireless_indicator.py)顶部两色常量即可复制使用。
+
+
+自选色已实现并通过全native、SDK343项/跳过1项、三角色编译及源码/产物核对，交叉只读审查无阻断。COM5主/COM4从已烧dev.6；自选黄/紫颜色、交互、重启保持与原内容保留均有回执，用户确认“黄灯常亮、交互紫闪正常”。当前恢复绿/蓝；GPIO电气、ESP-NOW和实际断电仍未验，详见验证表。

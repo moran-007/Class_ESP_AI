@@ -1,5 +1,48 @@
 # 更新记录
 
+
+## 未发布 — 连接灯自选颜色（SDK0.12.0.dev5 / 固件0.11.0-dev.6）
+
+- configure_indicator新增connected_color/traffic_color，分别设置常亮和交互色；共享普通LED的颜色解析/通道验证与RGB驱动，普通led.color/set/别名语义保持。
+- 颜色名使用brightness，tuple为0～32绝对通道；默认绿/蓝、离线灭。旧brightness记录继续加载，新颜色需wireless_indicator_colors能力；GPIO/off拒绝颜色。独立NVS归一化持久化，两板例程41顶部可直接改色。
+- Probe/Ack、应用协议、资源专用与维护/保存失败合同不变。全native、SDK343项/跳过1项（27.119秒）、三角色构建/38份源码与12BIN核对、交叉只读审查通过。两板已app-only升级/verify，实际旧记录兼容、黄/紫自选色、交互、重启保持、学生内容保留与恢复绿/蓝通过；用户确认黄常亮/紫闪正常。GPIO电气、ESP-NOW和实际断电未验，未发布。
+
+
+## 未发布 — 持续互通指示（SDK0.12.0.dev4 / 固件0.11.0-dev.5）
+
+- 新增独立Probe/ProbeAck，双方固件每秒双向探测，匹配认证应答才更新peer_connected；4秒无应答离线。不会打开应用会话或重发动作，不改变应用序号/去重/重组；应用交互traffic短闪，后台探测本身不闪。
+- 本地configure_indicator保存独立系统灯配置，默认off；RGB互通绿/交互蓝/离线灭，空闲高有效GPIO为亮/短灭/灭，维护时抑制。灯资源专用，冲突普通led/GPIO/Program明确拒绝；不清学生屏幕、页面或Program内容/策略。
+- 新增41可复制例程及用途/参数/返回/错误/限制/验证说明。dev.5新增核心、SDK330项/跳过1项、配置20/editor6、三角色编译与独立审查通过；双板持续绿/蓝、交互、ROM暂停对端后的另一端离线、重启恢复与原内容保持通过，用户确认绿常亮/蓝闪正常。未把dev.4屏幕验收冒充此结果；尚未发布。
+
+## 未发布 — 无线屏幕切页与文字（SDK 0.12.0.dev3 / 固件 0.11.0-dev.4）
+
+- 新增受限 `RemoteNode.display`：begin、fill/clear、text、brightness、release；新增 `RemoteNode.pages`：info、show、text/set_text。只操作从机已有屏幕映射和页面，不透传接线配置、图片/图形、页面上传/下载/clear/startup、Program、舵机或音频。
+- 主机和从机均需新版 `wireless_display=true`；旧固件缺此无线能力时明确抛 `UnsupportedCapability`，不能只升级电脑SDK。两种无线承载复用相同白名单、会话互斥和失联释放规则。
+- LAN v2自固件dev.3提供：每片1400字节应用载荷、1450字节含头/HMAC报文，4096字节消息最多3片，与LAN v1不兼容；当前推荐两板dev.4。ESP-NOW仍为v1的200/250字节、最多21片，不自动降级或动作重试。
+- dev.3实板首次pages.show因屏幕冷初始化超过原1000ms截止而超时：本地USB冷页1.2856秒、热页0.0719秒。dev.4仅将pages.show/pages.text/display.begin/session.close的一次总无线交换预算改为1800ms（text故障恢复和close恢复默认页也可初始化），其余仍1000ms、SDK默认USB2秒不变；旧失败记录保留，不通过重试掩盖未知结果。
+- LAN取得IP后关闭Wi-Fi省电，UDP分片间隔由1ms改为4ms；仅这两项调整后的重复device.info仍出现超时，不能作为稳定通过或已证明全部超时根因的证据。LAN运行耗电可能增加，未量化功耗；v2最终编译与实网结果另记。
+- pages.text仅RAM覆盖当前页已有文字控件，pages.show清覆盖，不改NVS、页面文件或Program。关闭/stop/租约到期释放显示，按原策略恢复启用的默认页；默认页关闭时背光可能灭，不自动保存脱机画面。
+- 新增[40_wireless_screen.py](examples/portable/40_wireless_screen.py)，顶部设置主机COM、从机IP、页面与控件ID及文字；按ip1→从机(1)切换home/status、更新文字，再直接清屏写字。复用已接ST7735s 160×128，不套用默认IO。
+- dev.4全native通过；SDK源码未变，沿用SDK314项、跳过1项历史quick及配置20项、编辑器6项通过结果。master/slave目标编译通过，应用分别1397376/1397840字节；两构建各36个cpp/h源码副本与最终源码一致，manifest/产物SHA256核对通过；standalone本轮未重编。
+- 同步开发指南、完整API、安装、双板测试与示例索引；本轮软件/目标编译、独立协议/外设审查及授权COM5主/COM4从安装和LAN应用回执分别见[验证记录](docs/多设备无线主从测试.md#验证记录)。2026-12-06两板dev.4应用仅写0x10000并verify成功、未擦NVS；COM4串口已恢复。默认USB2秒的LAN检查17项全部通过：冷home1.3124秒、热status0.0991秒、两页文字、display.begin/clear/text、40次device.info、60秒保持及退出释放；配置hash/修订、页面CRC与Program策略保持。用户原话“切页和中文正常”，单列为本轮人工确认；协议physical_verified=False不变。ESP-NOW、其他屏幕、引脚电气、退出/断链光学和实际断电未确认，尚未发布。
+
+## 未发布 — 无线编号预设与简写（SDK 0.12.0.dev2，沿用固件 0.11.0-dev.1）
+
+- 新增 `Robot.NOW(mac, index=1)`、本机 `mac()/ip()`、16组 `ip1()`～`ip16()`/通用 `ip(index, address)`，以及 `配对码/pairing_code`、`配对/pair`、`从机(index)`。地址只在当前对象RAM预设，组号稳定；每组分别保存模式、地址、信道/端口和配对码，不互相覆盖。
+- `配对(编号)`只把完整的所选组保存至现有单peer固件，一次调用最多发送一次配置；一经发送尝试即消费该组码，阻止同对象再次调用配对()/pair或打开节点，须关闭连接、手动RESET并重新连接，不自动start、复位或重试。
+- `从机(编号)`先核对编号预设与板上当前模式/地址/信道或端口；不匹配明确拒绝，避免操作旧peer。16个RAM槽不是已支持16台在线从机或静态IP设置，当前仍是一主一从，一个活动节点；旧wireless接口保留。
+- 新增38/39双USB简写配对示例，35/36改用NOW/ip1与从机(1)；两端必须使用同一组共同码，不能各自独立生成。本轮仅电脑SDK API变化，不改变固件运行逻辑或协议帧，不需要重编0.11.0-dev.1固件。
+- 本轮SDK运行290项OK（跳过1项历史quick），配置20项、编辑器6项通过；focused48项（20简写+18无线+10例程）通过。独立API、秘密、并发/恢复锁序与38/39审查无阻断项，全部38个portable文件AST与更改Markdown链接/diff检查通过。
+- 新分支独立.venv已更新editable SDK0.12.0.dev2并确认新src路径，教学SDK0.11.0保持不变。本轮纯SDK不重编固件，沿用前轮0.11.0-dev.1两角色产物与分区；实板/实物及真正1对多收发未验证/未实现，不发布或刷写设备。
+
+## 未发布 — 无线灯光简化测试（SDK 0.12.0.dev1 / 固件 0.11.0-dev.1）
+
+- 新增从机 `node.led`，复用板载 RGB 的 `set/set_rgb/color/set_color/off`，分量仍为0～32；应用回执、物理未确认及会话/失联熄灯规则与本地接口一致，主机本地灯独立。上一版固件不接受远端板载灯命令，两板都需升级对应角色固件。
+- 新增32～37便携示例：查询MAC/IP、隐藏密码配网并打印确认的新IP、双USB自动读取地址并生成共同密钥配对、按MAC/IP三次闪从机板载灯、可选外接GPIO12灯。首次双端配对仍需两个明确COM；配对后闪灯只改从机地址，电脑唯一USB串口时使用AUTO。
+- 配对密钥仅在内存生成并保存两板，不打印或写电脑文件；两端保存成功后显式退出维护，失败报告可能部分保存，手动复位后生效。查询/配网可按已保存的屏幕接线临时显示15秒，不保存脱机页面或改接线。
+- 同步[直接测试入口](tests/wireless/README.md)、开发指南、API与安装说明。native全回归、SDK运行269项（跳过1项历史quick）、配置20项、编辑器6项、新独立环境27项无线/例程focused检查及9项例程流程检查通过，36个portable文件语法与文档链接通过；独立RGB协议和双端配对审查无阻断项。
+- master/slave真实目标编译、最终源码一致性及manifest/全部产物SHA256核对通过；standalone本轮未重编。新分支.venv独立安装editable SDK0.12.0.dev1与pyserial3.5，教学main及其SDK0.11.0保持不变。实际无线HAL、实板灯光、屏幕与失联效果待确认，不发布或刷写设备。
+
 ## 未发布 — 多设备开发分支（SDK 0.12.0.dev0 / 固件 0.11.0-dev）
 
 - 教学内容保存为 `main` 的 `3e239f3`；无线开发位于独立 `codex/wireless-multidevice` 分支及工作目录，不更改课堂分支的引脚和示例。

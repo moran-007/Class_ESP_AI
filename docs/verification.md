@@ -514,6 +514,50 @@ python .\tests\hardware\02_builtin_rgb.py --port COM3 --run --pattern states --l
 ## 尚未验证
 
 真实GPIO电平、ADC精度及ADC/数字模式切换、PWM波形、舵机校准和机械行为、NVS真实断电恢复尚未完成。屏幕、音频、SD和学生网页上传尚未实现；对应能力为false。没有把板载RGB测试扩展声称为全部技术需求已经完成。
+## 2026-12-05：导入后的简写与16组编号预设（dev2）
+
+SDK `0.12.0.dev2` 新增 `Robot.NOW`、本板 `ip()`、对端 `ip1`～`ip16`、`配对码/pairing_code`、`配对/pair` 和 `从机(编号)`。每组独立暂存 mode、peer、channel/port 和待保存的码；地址和码设置不发请求，选择一组保存时才调用已有 `wireless.configure`。这些编号只属于当前电脑对象，不是已实现的多节点空中寻址或多从机连接。
+
+| 检查 | 本轮结果 |
+| --- | --- |
+| 红绿验证 | 先观察新增简写缺失及组隔离、无效本机 IP、仅配对码暂存误用旧 peer 等检查失败，再实施通过 |
+| 完整 SDK / native 联调 | 父任务确认导入新分支 `src`，运行 290 项，跳过 1 项，结果 OK；日志 `output/shortcuts-sdk-full.log` |
+| 重点 SDK / 例程 | 20 项简写、18 项无线、10 项例程共 48 项通过；覆盖16组边界、独立码/端口、所选组保存、未保存/未复位拒绝误控、只读/节点占用、部分保存、不重试、关闭及 restore 清理 |
+| 配置课程 / 编辑器 | 20 项 / 6 项，全部通过 |
+| 独立只读审查 | 非作者审查 SDK、例程、密钥生命周期和恢复锁序，无阻断项；额外验证配对与关闭并发只发送一次、无死锁，以及 restore 明确拒绝时保留草稿 |
+| 示例与链接 | 38 个 portable 文件语法、更改 Markdown 文件链接及 `git diff --check` 通过；新增38/39简写配对，35/36改为编号入口 |
+| 开发环境 | 多设备目录 `.venv` editable SDK 更新为 0.12.0.dev2；教学 `main` 及其 SDK 0.11.0 环境未改动 |
+| 固件 / 协议 | 沿用既有 `0.11.0-dev.1` master/slave；本轮未改固件运行逻辑、帧、分区或实际协议操作，不要求或声称重新编译固件 |
+| 实板与一对多 | 未运行两板新简写实测；一对多收发尚未实现，`physical_verified=false` 不变 |
+
+一次完整 `配对()` 尝试会消费所选组的码，保留其他组；当前固件仍只有一个 peer，因此同一连接再次调用 `配对()` 或打开控制节点会被拒绝，须处理结果、关闭并手动复位重连。原显式 `wireless.configure()` 保留原合同，不读取或清除暂存分组，也不会解除简写的待复位保护。编号节点入口只有在预设与实际活动模式、地址、信道/端口一致时才执行原有握手，不自动轮流写入预设或偷偷切换控制目标。
+
+关闭和 restore 断开分支均清除当前对象暂存引用；Python 字符串不保证物理内存擦除，也不会清理调用者自行保存的返回码。两板需共用同一码；各自独立生成不同码不能配对。未来一对多还需固件 peer 表、逐节点会话/超时与请求序号、寻址和独立链路验证。
+
+下一步：按[简写灯光入口](../tests/wireless/README.md)进行实际配对、手动复位及单节点灯光观察，再推进一对多固件。本轮没有提交、推送、发布或刷板。
+
+## 2026-12-05：简单灯光测试与地址查询（dev1）
+
+本轮仅改 `codex/wireless-multidevice` 工作目录，教学 `main` 及其 SDK 0.11.0 环境保持原样。新增 32～37 六个独立可复制示例：只读 MAC/IP 信息、Wi-Fi 配置确认与可选屏幕、双 USB 自动密钥配对、按 MAC/IP 的板载 RGB 闪灯、可选 GPIO 外接 LED。SDK 为 `0.12.0.dev1`，主从固件为 `0.11.0-dev.1`；两端需使用新增 RGB 白名单的固件。
+
+| 检查 | 本轮结果与边界 |
+| --- | --- |
+| 先观察失败 | 原无线核心拒绝 `led.set`；原 RemoteNode 缺少 `led` 属性；已运行并确认这两处失败后实施 |
+| `scripts/build_native.ps1 -Compiler g++` | 全部核心/模型/存储/驱动测试通过。双 DeviceCore 新增从机 RGB 指令、主机灯隔离、0～32、驱动失败、`physical_verified=false` 和从机六秒失联熄灯 |
+| SDK 完整回归 | 确认加载新分支源码，运行 269 项、跳过 1 项，结果 OK；含 18 项无线接口与 9 项新例程场景 |
+| 配置 / 编辑器 | 20 项 / 6 项，全部通过 |
+| 新例程关键失败路径 | 角色或网络不符不写配对、目标地址不符不开远端会话、两板同随机密钥不回显、第二端保存失败不重试、配网失败不把旧 IP 当成功、屏幕不改保存接线 |
+| ESP32-S3 master / slave | 两角色原生 USB、RGB48 目标编译通过；应用分别 1396816 / 1397360 字节，小于 3 MiB；最终构建复制源码与源文件一致，所有产物 SHA256 与各自清单一致 |
+| standalone | 本轮未重编；下方 dev0 三角色检查保留为历史记录 |
+| 独立只读审查 | 远端 RGB 协议及驱动路径、34 双端配对脚本分别由非作者审查，无未解决阻塞项；旧主/从拒绝、驱动错误及超时单次发送另作模拟核对 |
+| 运行环境 | 多设备工作目录新建独立 `.venv` 并安装 editable SDK 0.12.0.dev1 / pyserial 3.5；从该环境运行无线接口与例程 27 项检查通过；未改教学环境 |
+| 示例、链接 | 36 个 portable Python 文件语法通过，变更 Markdown 相对文件链接及 `git diff --check` 通过 |
+| 实际双板无线 / 灯 / 屏幕 | 尚未运行；软件回执不代表实体发光或屏幕效果，`physical_verified=false` 保持不变 |
+
+屏幕选项只在本地 USB 控制会话中显示 15 秒，沿用保存的屏幕接线，退出后依原设置恢复默认页；没有新增远端屏幕协议或写入脱机页面。第一次双端认证仍需两块 USB 板，脚本自动生成同一密钥并分别保存，后续运行灯示例只需目标 MAC/IP 和唯一主机串口；改目标地址不会静默重新配对。
+
+下一步：用[灯光入口](../tests/wireless/README.md)依次完成查询、配对、手动复位及两种承载的板载灯观察。本轮没有刷写、推送或发布；设备分区、配对与实体效果仍须按实板结果记录。
+
 ## 2026-12-05：独立分支双模式无线主从开发检查点
 
 范围：教学内容先保存到 `main` 提交 `3e239f3`；无线代码仅在 `codex/wireless-multidevice` 的独立工作目录开发。教学主目录源码、Python 环境和已有学员接线未改动。开发版本为 SDK `0.12.0.dev0` / 固件 `0.11.0-dev`，没有推送、发布或烧录。
@@ -542,3 +586,39 @@ python .\tests\hardware\02_builtin_rgb.py --port COM3 --run --pattern states --l
 构建命令为 `./firmware/build.ps1 -Transport native-usb -WirelessRole master`、`slave`、`standalone`；每次脚本均只编译与生成本机清单，没有设备写入。应用分区上限仍是 3 MiB；合并镜像仍仅供空白板参考，不能据此覆盖已有教学设备。
 
 下一步：按[双板测试说明](多设备无线主从测试.md)分别完成 ESP-NOW 和路由器 LAN 的握手、常规引脚、失联回执与电气观察，再单独记录实物验证结果。
+
+## 无线预存图文切换：SDK0.12.0.dev3 / 固件0.11.0-dev.4（2026-12-06）
+
+- 用户最终确认保留COM5主机、COM4从机。两板USB均读回0.11.0-dev.4，LAN分别为192.168.3.116、192.168.3.247；配对、Wi-Fi及屏幕接线沿用保存配置。仅升级已核对factory的0x10000应用；写入后verify-flash摘要匹配，不写分区表、引导或NVS。用户明确要求直接烧录、不再备份，未增加整板读回。
+- 从机复用保存的home/status图文包，主机仅发送页面ID与RAM文字覆盖，不重复传图片、不重存页面。无线白名单只新增8个运行时屏幕操作，SDK提供受限display/pages，持久配置与上传仍经本地USB。
+- 中间失败保留：dev.2关闭省电和4ms间隔后，长device.info仍曾超时。dev.3改为LAN v2（1400字节载荷、1450字节数据报、4096字节最多3片），连接和pages.info成功，但首次pages.show超时。COM4本地冷切页1.2856秒、热切页0.0719秒；固定库ST7735初始化至少1160ms，超过原1000ms总交换期限。dev.4仅pages.show/pages.text/display.begin/session.close改为1800ms，其他操作仍1000ms，SDK默认2秒不变，动作不自动重试。COM4随后出现Windows错误31；本轮已恢复访问并完成升级，不将其误记为屏幕命令或配对失败。
+- 实板回执：使用默认Robot(timeout=2)，冷pages.show(home)1.3124秒、热pages.show(status)0.0991秒，均收到commanded；两页status文字控件更新、display.begin/clear/text均通过。独立USB只读查询从机shown_page分别为home/status，display.active及driver_ok为true。显示阶段保持60秒；连续40次远端device.info全部成功，单次0.0426～0.0632秒。本轮未复测ESP-NOW，不把40次成功推广为所有网络长期稳定性保证。
+- 关闭与保存检查：远端会话退出后从机display.active=false、driver_ok=true，符合其startup_enabled=false原策略。两板config完整对象SHA保持一致，修订号COM5为38、COM4为27；页面CRC均为c70fa309，Program的saved/enabled/loop/schema_version策略保持。没有重新上传图文、改变接线或保存开机策略。保存内容可继续使用与退出后是否亮屏分别处理；从机默认页恢复、物理断链和断电效果本轮未新增实测。
+- 人工实物确认：用户原话“切页和中文正常”。此确认仅覆盖本轮页面切换与中文显示，不代表其他屏幕、复杂页面、引脚电气、退出背光或断链验收；协议physical_verified=False保留原义，人工观察独立记录。
+- 自动化：dev.4全native通过（screen-v4-native.log）；SDK源码仍0.12.0.dev3，沿用最终314项/跳过1项、25.498秒的通过结果（screen-v2-python-tests.log），配置20项、编辑器6项此前通过。master/slave目标编译均成功，各36个cpp/h副本匹配源码，全部8个BIN的大小/SHA与manifest一致；standalone本轮未重编。
+- 产物：master应用1397376字节，SHA256 `260aedbc96edaca21ad5d10ecfad792f5db67486e28ab8cb39d369ef846a0100`；slave应用1397840字节，SHA256 `12fdb8bafd560ca77e93c48e3dc4324087d867193072b9b2a3db9c90977263e1`。均小于实际已核对的3MiB factory应用区；编译参考分区及merged空白板镜像不用于本轮升级。
+- 独立只读审查：screen_final_review给出Looks good / Review Gate PASS，无阻断；独立执行无线core/frame测试通过，核对计时、兼容边界、36份构建源码和8个BIN。协议1800ms名单漏项已补pages.text。教学目录main仍为3e239f3且干净，tests/quick未修改；未发布、未推送。
+
+本机证据为忽略目录output中的screen_hardware_test.json（success=true）、screen-hardware-smoke-v4.log、screen-local-timing.json、screen-v4-native.log、screen-v4-master-build.log、screen-v4-slave-build.log及flash_preflight角色烧录/校验日志。最短用法见[无线屏幕例程](../examples/portable/40_wireless_screen.py)，预存图文方案与限制见[双板测试说明](多设备无线主从测试.md)。后续真正一对多仍需固件多peer与逐节点会话；当前16组地址只为电脑端预设。
+
+
+## 持续互通连接灯：SDK0.12.0.dev4 / 固件0.11.0-dev.5（2026-12-06）
+
+- 主从独立认证Probe/Ack，1秒间隔、600ms应答窗、4秒无确认离线；应用交互150ms traffic。Core仲裁独立NVS系统灯，默认off，本轮COM5主/COM4从显式RGB8配置成功。RGB资源专用，普通led.off分别返回RESOURCE_CONFLICT，保存Program不改模型/启用/循环，冲突启动先拒绝。
+- 全native通过；SDK330项/跳过1项（26.298秒）、配置20项/无跳过、editor6项通过。40个portable AST及293相对文件/目录链接通过；独立只读Review Gate PASS无阻断。三角色各38份cpp/h与源码一致，总12BIN实际大小/SHA与manifest一致，应用SHA及体积见双板测试的dev.5记录。
+- 按现有授权两板仅写factory0x10000应用并verify摘要匹配，不写引导/分区/NVS，不新增整板备份。实际运行41例程配置；关闭控制会话后两板持续peer_connected=true、indicator.connected、无presence_error。交互32轮读取时双端traffic均出现，屏幕status切页/文字并行成功（合计1.4562秒）。用户明确确认“两板绿灯常亮、交互蓝闪正常”。协议physical_verified=False保留，人工观察单列。
+- 分别令COM4、COM5留下载模式，另一端仍有Wi-Fi IP且ready=true，但报告peer_connected=false、indicator.offline。观测距最近有效Ack分别28.209秒、7.730秒，只证明该时点离线；不声称实测精确4秒阈值或真实断电。恢复应用并复位后两端自动connected、RGB8持久配置保持；离线/重连光学未另确认，GPIO灯电气未验，ESP-NOW本轮未实测。
+- 前后完整config SHA保持、修订号COM5=38/COM4=27，页面CRC均c70fa309。下载Program对象完整SHA保持：COM5 f0445ac69089813dc15159625a2abf6827e286684395f830bc9680e072bd876f，COM4 09b46246f781259ef463ea407286019c5009663221caa470a9cad829d78e5eac；enabled/loop策略未变。未覆盖学员接线、页面或Program。
+- 证据为忽略目录output/indicator_hardware_test.json（success=true）、indicator-before-hashes.json（仅校验元数据）、indicator-native/python/configuration/editor-tests及三角色build和flash_preflight日志。教学main仍干净，无commit/push/发布。用户后续追加自选颜色，另按dev.6扩展实现和验证，不混同本次固定绿/蓝结果。
+
+
+## 连接灯复用LED颜色解析：SDK0.12.0.dev5 / 固件0.11.0-dev.6（2026-12-06）
+
+- 新增connected_color/traffic_color，颜色名沿用普通led.color六精确名字并按brightness，tuple沿用led.set的0～32绝对通道。提取私有led_colors.py纯解析共享，普通LED默认亮度16、允许0、别名/请求/错误保持；显式状态色不调用普通led.color产生临时IO。Core写入同一RGB驱动，离线仍黑，颜色不影响Probe/Ack或资源/维护合同。
+- Core/SDK新行为先红后绿，双方独立交叉只读审查均Looks good无阻断。全native、SDK343项/跳过1项（27.119秒）通过；配置20/editor6继承dev.5记录不冒充重跑。三个目标均编译成功，各38份源码匹配，12BIN与manifest全核对；实际应用字节/SHA见双板dev.6表。
+- 两板已按原授权app-only0x10000升级并verify，通过USB确认dev.6、角色COM5主/COM4从。legacy仅brightness记录按原绿/蓝加载；实际运行41传yellow与(8,0,8)，两板回执分别为(8,8,0)/(8,0,8)，关闭Python后持续互通。32轮交互双端traffic、RGB资源冲突和并行屏幕状态页/文字回执通过，显示合计1.4548秒。两板复位后自选颜色配置及自动互通保持，最后已用41默认配置恢复并保存绿色常亮/蓝色交互。
+- 用户人工原话“黄灯常亮、交互紫闪正常”。只确认当前两板RGB；GPIO电气、ESP-NOW、精确4秒/实际断电未验证，不将physical_verified=False改True。先前固定绿/蓝和离线恢复记录保留，未把旧测试冒充本次新色测试。
+- config完整SHA、Program完整下载SHA与enabled/loop及页CRC均与dev.5前一致；COM5修订38/COM4修订27、页面c70fa309。无学生接线/页面/Program内容或策略改写，无main变更、commit/push/发布。独立多设备SDK editable已为0.12.0.dev5且内部共享模块可导入，未构建或发布wheel资产。
+- 忽略目录证据：indicator-colors-hardware-test.json（success=True，14记录；人工反馈单列）、indicator-colors-artifact-verification.json、indicator-colors-native/python-tests与三角色build日志、flash_preflight的两板应用write/verify/reboot日志。安装的真实应用与编译参考分区分别处理，原教学main保留。
+
+Checkpoint：implementation→独立交叉change-review→已授权本地应用安装与实板验证完成；proof/review/ship证据均具备，下一项none。后续新需求另行开发，不推送或发布。

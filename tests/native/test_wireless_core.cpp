@@ -2,6 +2,7 @@
 #include "fake_hardware.h"
 #include <iostream>
 #include <stdexcept>
+#include <cstdio>
 
 namespace {
 void check(bool value, const char* message) {
@@ -49,6 +50,14 @@ class WirelessHardware : public FakeHardware {
     response = remote->process(request, now); return true;
   }
 };
+class ScreenHardware : public FakeHardware {
+ public:
+  std::vector<std::string> text_commands;
+  bool textDisplay(int x, int y, const std::string& text, uint16_t color) override {
+    text_commands.push_back(text);
+    return FakeHardware::textDisplay(x, y, text, color);
+  }
+};
 JsonDocument remoteCall(ai_maker::DeviceCore& master, const char* op, const char* args = "{}",
                         const char* session = "remote", uint32_t now = 0) {
   JsonDocument wrapper, request, arguments;
@@ -69,8 +78,25 @@ int main() {
         "standalone must advertise no wireless capability");
   check(call(legacy, "wireless.status", "{}", "")["code"] == "UNSUPPORTED_CAPABILITY",
         "legacy status must explicitly reject unavailable wireless");
-  FakeHardware remote_hw;
+  ScreenHardware remote_hw;
   ai_maker::DeviceCore remote(remote_hw); remote.begin();
+  call(remote, "session.open", "{}", "setup");
+  call(remote, "maintenance.enter", "{}", "setup");
+  check(call(remote, "config.apply", R"({"expected_revision":0,"config":{"schema_version":1,"servos":[],"display":{"panel":"st7735s_128x160","sck":4,"mosi":5,"cs":15,"dc":7,"rst":6,"backlight":16,"rotation":1,"invert":false,"brightness":60}}})", "setup")["ok"] == true,
+        "prepare saved display without remote reconfiguration");
+  const std::string project = R"({"schema_version":1,"width":160,"height":128,"pages":[{"id":"home","background":0,"widgets":[{"id":"message","type":"text","x":4,"y":4,"text":"original","color":65535}]},{"id":"status","background":31,"widgets":[]}],"images":[]})";
+  char crc[9]; std::snprintf(crc, sizeof(crc), "%08lx", static_cast<unsigned long>(ai_maker::pageCrc32(project)));
+  JsonDocument upload;
+  upload["bytes"] = project.size(); upload["crc32"] = crc;
+  std::string upload_args; serializeJson(upload, upload_args);
+  const auto opened = call(remote, "pages.upload.begin", upload_args.c_str(), "setup");
+  upload.clear(); upload["upload_id"] = opened["data"]["upload_id"];
+  upload["offset"] = 0; upload["data"] = ai_maker::encodePageBase64(project);
+  upload_args.clear(); serializeJson(upload, upload_args);
+  check(call(remote, "pages.upload.chunk", upload_args.c_str(), "setup")["ok"] == true, "prepare saved pages");
+  upload.remove("offset"); upload.remove("data"); upload_args.clear(); serializeJson(upload, upload_args);
+  check(call(remote, "pages.upload.commit", upload_args.c_str(), "setup")["ok"] == true, "commit fixture pages locally");
+  call(remote, "maintenance.exit", "{}", "setup"); call(remote, "session.close", "{}", "setup");
   WirelessHardware master_hw; master_hw.remote = &remote;
   ai_maker::DeviceCore master(master_hw); master.begin();
   check(call(master, "device.info")["data"]["capabilities"]["wireless_bridge"] == true,
@@ -100,6 +126,40 @@ int main() {
         "remote identity comes from remote core");
   check(remoteCall(master, "session.open")["data"]["response"]["ok"] == true, "remote session opens");
   check(call(remote, "session.open", "{}", "usb")["code"] == "DEVICE_BUSY", "slave USB and wireless share ownership");
+  auto screen = remoteCall(master, "display.begin");
+  check(screen["data"]["response"]["ok"] == true && screen["data"]["response"]["data"]["width"] == 160 &&
+        remote_hw.display_active && !master_hw.display_active, "wireless display initializes only saved slave wiring");
+  check(remoteCall(master, "display.text", R"({"text":"\u4e3b\u673a\u6587\u5b57","x":4,"y":4,"color":65535})")["data"]["response"]["data"]["physical_verified"] == false,
+        "remote Unicode text remains commanded and physically unverified");
+  const auto saved_slots = remote_hw.page_slots;
+  const auto saved_state = remote_hw.state;
+  check(remoteCall(master, "pages.info")["data"]["response"]["data"]["saved"] == true, "remote saved page info");
+  check(remoteCall(master, "pages.show", R"({"id":"home"})")["data"]["response"]["data"]["id"] == "home", "remote page switch");
+  check(remoteCall(master, "pages.text", R"({"id":"message","text":"wireless text"})")["data"]["response"]["ok"] == true &&
+        remote_hw.text_commands.back() == "wireless text", "remote page text updates current widget");
+  check(remoteCall(master, "pages.show", R"({"id":"missing"})")["data"]["response"]["code"] == "DEVICE_NOT_FOUND", "unknown remote page rejected");
+  check(remoteCall(master, "display.text", R"({"text":"bad\u0001","x":4,"y":4,"color":65535})")["data"]["response"]["code"] == "INVALID_ARGUMENT", "control text rejected");
+  const int before_persistent = master_hw.sends;
+  check(remoteCall(master, "pages.upload.begin")["code"] == "UNSUPPORTED_OPERATION" &&
+        remoteCall(master, "pages.startup")["code"] == "UNSUPPORTED_OPERATION" &&
+        remoteCall(master, "config.apply")["code"] == "UNSUPPORTED_OPERATION" && master_hw.sends == before_persistent,
+        "remote screen never opens persistent configuration operations");
+  check(remote_hw.state == saved_state && remote_hw.page_slots == saved_slots, "runtime remote display leaves saved models unchanged");
+  check(remoteCall(master, "display.release")["data"]["response"]["ok"] == true && !remote_hw.display_active, "remote display release");
+  auto light = remoteCall(master, "led.set", R"({"red":0,"green":8,"blue":0})");
+  check(light["data"]["response"]["ok"] == true && remote_hw.led[1] == 8,
+        "wireless RGB command reaches the slave");
+  check(master_hw.led[1] == 0 && light["data"]["response"]["data"]["state"] == "commanded" &&
+        light["data"]["response"]["data"]["physical_verified"] == false,
+        "master RGB unchanged and remote reply never claims physical verification");
+  check(remoteCall(master, "led.set", R"({"red":33,"green":0,"blue":0})")["data"]["response"]["code"] == "INVALID_ARGUMENT",
+        "wireless keeps existing RGB brightness limit");
+  remote_hw.output_ok = false;
+  check(remoteCall(master, "led.off")["data"]["response"]["code"] == "HARDWARE_ERROR",
+        "RGB driver failures remain visible");
+  remote_hw.output_ok = true;
+  check(remoteCall(master, "led.off")["data"]["response"]["ok"] == true && remote_hw.led[1] == 0,
+        "remote RGB off");
   auto result = remoteCall(master, "gpio.setup", R"({"pin":12,"mode":"output"})");
   check(result["data"]["response"]["ok"] == true, "remote setup");
   check(remoteCall(master, "gpio.write", R"({"pin":12,"value":1})")["ok"] == true && remote_hw.digital[12] == 1,
@@ -120,10 +180,14 @@ int main() {
   check(remote_hw.modes[12] == ai_maker::PinMode::Unset && remote_hw.pwm[17] == 0,
         "remote close releases pins and PWM");
   remoteCall(master, "session.open");
+  remoteCall(master, "led.set", R"({"red":0,"green":0,"blue":5})");
+  remoteCall(master, "display.begin");
   remoteCall(master, "gpio.setup", R"({"pin":12,"mode":"output"})");
   remoteCall(master, "gpio.write", R"({"pin":12,"value":1})");
   remote.tick(6000);
   check(remote_hw.modes[12] == ai_maker::PinMode::Unset, "slave releases output without stop packet on expiry");
+  check(remote_hw.led == std::array<int, 3>{{0, 0, 0}}, "slave extinguishes RGB without stop packet on expiry");
+  check(!remote_hw.display_active, "slave releases remote screen on lease expiry");
   master_hw.connected = false;
   const int before_timeout = master_hw.sends;
   check(remoteCall(master, "gpio.write", R"({"pin":12,"value":0})")["code"] == "WIRELESS_TIMEOUT" &&

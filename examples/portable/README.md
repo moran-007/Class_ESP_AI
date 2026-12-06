@@ -38,6 +38,15 @@
 | [29_wireless_setup.py](29_wireless_setup.py) | SDK0.12.0.dev0 / 固件0.11.0-dev主从角色：ESP-NOW只读状态或显式保存配对；两端同密钥/信道，保存后手动复位。 |
 | [30_wireless_gpio.py](30_wireless_gpio.py) | 同上：主机USB控制从机外接GPIO，顶部TEST分别选LED、按钮、ADC1或PWM；会实际改变输出，两种承载共用。 |
 | [31_wireless_lan_setup.py](31_wireless_lan_setup.py) | 同上：局域网只读状态、显式保存对端IPv4/密钥/端口，或USB配网；configure后复位再wifi，使用本机环境变量。 |
+| [32_wireless_info.py](32_wireless_info.py) | SDK0.12.0.dev1 / 固件0.11.0-dev.1：默认只读查询角色、MAC与路由器IP；SHOW_ON_SCREEN可复用已保存接线显示15秒，不固化页面。 |
+| [33_wireless_wifi_ip.py](33_wireless_wifi_ip.py) | 同上：隐藏输入密码配网，确认saved+connected+非空IP后打印成功；可用已保存屏幕显示15秒。 |
+| [34_wireless_pair.py](34_wireless_pair.py) | 同上：填两COM及MODE，自动读MAC/联网IP、生成共同密钥仅存两板；双端成功后显式退出维护，手动RESET生效。 |
+| [35_wireless_led_mac.py](35_wireless_led_mac.py) | SDK0.12.0.dev2：已配对后用NOW与从机(1)，只填SLAVE_MAC，ESP-NOW板载绿灯闪三次；AUTO要求唯一USB串口。 |
+| [36_wireless_led_ip.py](36_wireless_led_ip.py) | SDK0.12.0.dev2：已配对后用ip1与从机(1)，只填SLAVE_IP，LAN板载蓝灯闪三次；核对选组，不自动改配对。 |
+| [37_wireless_external_led.py](37_wireless_external_led.py) | 同上：可选从机外接LED，填MAC/IP与实际空闲GPIO（默认12），两模式共用。 |
+| [38_short_pair_now.py](38_short_pair_now.py) | SDK0.12.0.dev2 / 沿用固件0.11.0-dev.1：双USB用NOW(index=1)、同码和配对(1)保存双方；成功后显式start，关闭后手动RESET，不自动复位或重试。 |
+| [39_short_pair_lan.py](39_short_pair_lan.py) | 同上：双USB准备ip1/ip2等独立RAM预设，选组1与同码配对；16槽不是1对多，只有所选组写现有单peer固件。 |
+| [40_wireless_screen.py](40_wireless_screen.py) | SDK0.12.0.dev3 / 两板固件0.11.0-dev.4：主机按ip1与从机(1)无线切换已保存home/status页、更新文字，最后直接清屏写字；复用从机ST7735s 160×128接线，不保存页面或Program。 |
 | [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
@@ -53,4 +62,25 @@ Program只保存允许的设备流程。25～26的页面函数在电脑构建时
 `flow.pages` 最多8页、8变量，页面绘图与主流程共用3072字节/64步骤预算；`robot.pages` 是另一个最多4页、32控件的页面包。25～26默认仅构建并打印模型；改为`ACTION='save'`时才会备份并替换单个保存Program；不会因此更新固件、重写分区或发布内容。屏幕位置、颜色、字段擦除与断电独立运行仍需目标实板观察。
 
 
-29～31仅属于 `codex/wireless-multidevice` 开发分支，教学 `main` 保持原基线。先按[双板测试](../../docs/多设备无线主从测试.md)分别构建/核对 master、slave，一主一从使用两块同款N16R8。两板都插电脑时显式COM，不用AUTO。远端首版只支持普通GPIO、ADC1和PWM，不开放舵机/屏幕/音频/配置/恢复/Program；从机已有映射继续占脚，维护状态需先通过本机USB显式退出。新分支native/SDK等自动化、30个portable文件AST语法及独立只读复审通过，master/slave/standalone最终目标编译通过；实际无线HAL与实板/实物结果见[验证表](../../docs/多设备无线主从测试.md#验证记录)。不以应用回执代替LED、波形或电压验收。
+29～40仅属于 `codex/wireless-multidevice` 开发分支，教学 `main` 保持原基线。简单入口见[无线灯光与屏幕测试](../../tests/wireless/README.md)：32查询 → 38（NOW）或39（LAN）双USB简写配对 → 关闭并手动RESET → 35/36用NOW/ip1与从机(1)闪灯，或40无线切页/发文字；旧34配对流程保留。LAN先33配网，当前运行ESP-NOW时先31显式配置LAN模式与规划/实际IP并复位。首次双端认证需要两个COM，不能单填目标地址完成；配对后电脑只接主机、唯一USB候选时才可AUTO。
+
+32/33可选屏幕显示复用保存映射15秒，不改线、不保存脱机页；USB控制脚本退出后再无线测试。当前远端保留GPIO、ADC1、PWM和板载RGB，并增加受限屏幕运行时接口；不开放舵机/音频/配置/恢复/Program，从机已有映射继续占脚。34/38/39在双方保存成功后显式start退出维护，配对API本身和其余控制测试不静默改维护或配对。前轮dev1 native全回归、SDK运行269项（跳过1项）、配置20项、编辑器6项、独立环境27项无线/例程focused检查、9项例程流程检查、全部portable36文件AST与文档链接通过，独立RGB协议/双端配对审查无阻断项；master/slave目标编译与源码/SHA256核对通过，当轮standalone未重编。各轮实际无线HAL及实板/实物状态分别见[验证表](../../docs/多设备无线主从测试.md#验证记录)，不以回执代替灯光、屏幕、波形或电压验收。
+
+当前示例需在新分支独立 `.venv` 安装editable SDK0.12.0.dev3并确认本src路径，pyserial使用3.5，教学SDK0.11.0不变。编辑器选该工作目录 `.venv/Scripts/python.exe`；从新分支根目录可运行 `./.venv/Scripts/python.exe examples/portable/40_wireless_screen.py`。不要使用教学main仍为SDK0.11.0的解释器运行新脚本。
+
+40顶部的主机COM、从机IP、页面ID和文字控件ID按本作品设置；仅选已配对目标，不自动改配对。当前推荐两板dev.4修正冷屏预算，LAN v2最低dev.3，不能与LAN v1混用；屏幕白名单虽自dev.2提供，不代表能与新LAN互通。两板均需新版 `wireless_display=true`，复用已保存屏幕映射和页面。每次pages.show清除RAM文字覆盖，pages.text/set_text只更新当前页已有文字控件，不写页面文件或Program。display.clear仅清画面，不是pages.clear。无线端不提供接线配置、图形/图片传输、页面上传/下载/删除/开机策略；退出/stop/租约到期释放显示，默认页按原设置恢复，关闭默认页时背光可能灭，不自动固化本次画面。dev.4给show/text/begin/close的总交换预算1800ms，其余1000ms；超时不自动重试或降级。详见[屏幕说明](../../docs/开发指南.md#wireless-screen)。
+
+2026-12-06本轮COM5主/COM4从均为dev.4、SDK0.12.0.dev3，默认USB2秒的LAN实板检查17项通过：冷/热切页、两页中文命令、直接显示、40次查询、60秒保持与退出释放；配置、保存页面和Program策略保持。用户原话“切页和中文正常”，仅作为本块ST7735s 160×128的人工确认，协议physical_verified=False保持原义；ESP-NOW、其他屏幕、引脚电气、退出/断链光学及实际断电未确认。完整结果见[验证表](../../docs/多设备无线主从测试.md#验证记录)。
+
+以下为前轮dev2检查记录，不替代本轮屏幕验证。
+
+前轮dev2最终SDK运行290项OK（跳过1项），配置20项、编辑器6项、focused48项（20简写+18无线+10例程）、全部38个portable文件AST及文档链接/diff检查通过，独立审查无阻断项。该轮仅电脑API改变，沿用此前0.11.0-dev.1两角色产物/分区，无需重编、当轮未重编固件。NOW/index和ip1～ip16只设各组独立RAM预设，不改板端配对或本机静态IP。同组最后NOW/IP设置决定mode并保留该组key。配对码在同一组生成一次供两端共用；配对默认组1，不从NVS补全，仅完整所选组才写一次配置并消费该组码，其他组码不变；发送尝试后阻止同对象再次配对()/pair或开节点（原wireless.configure兼容保留），close、手动RESET、重连后再从机(组号)。现固件只有一个peer/活动从机，16组不是1对多；组号/地址不匹配不能自动转控旧peer，旧wireless接口保留。
+
+
+[41_wireless_indicator.py](41_wireless_indicator.py)在本地USB分别保存主从持续互通指示，默认RGB绿常亮、应用交互蓝短闪、离线灭；可改高有效GPIO灯，具体COM与引脚在顶部填写。需要SDK0.12.0.dev4、两板dev.5；默认off，配置后退出Python仍持续探测。系统灯资源专用，普通LED/GPIO实验先off；不会清保存页面或Program。新增验证结果见[连接灯测试](../../docs/多设备无线主从测试.md#wireless-indicator-test)。
+
+
+[41例程](41_wireless_indicator.py)的自选颜色参数需要SDK0.12.0.dev5/固件dev.6：CONNECTED_COLOR/TRAFFIC_COLOR分别填原LED颜色名或0～32的RGB tuple；名称采用BRIGHTNESS，tuple为绝对通道，不二次缩放。默认仍绿常亮/蓝交互，GPIO无彩色。新颜色能力在两板进入维护前检查，失败不会自动启动。
+
+
+dev.6已完成两板app-only升级/校验、自选黄/紫、32轮交互、重启保持和恢复默认绿/蓝；用户确认黄常亮/紫闪正常。配置/Program完整校验与页CRC保持，全native、SDK343项/跳过1项及三角色编译/交叉审查通过。GPIO电气、ESP-NOW和实际断电仍另验，所有物理反馈独立于physical_verified=False。

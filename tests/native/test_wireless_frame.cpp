@@ -1,22 +1,224 @@
 #include "wireless_frame.h"
 #include "wireless_types.h"
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
 void check(bool good, const char* message) {
   if (!good) throw std::runtime_error(message);
 }
-ai_maker::WirelessFrame decode(const ai_maker::WirelessDatagram& data) {
+ai_maker::WirelessFrame decode(const ai_maker::WirelessDatagram& data,
+                              size_t payload_bytes = ai_maker::kWirelessPayloadBytes) {
   ai_maker::WirelessFrame frame;
   std::string error;
-  check(ai_maker::decodeWirelessFrame(data.data(), data.size(), frame, error), "decode valid frame");
+  check(ai_maker::decodeWirelessFrame(data.data(), data.size(), frame, error, payload_bytes), "decode valid frame");
   return frame;
+}
+
+void testLanFrames() {
+  using namespace ai_maker;
+  std::string error, complete;
+  std::string message(kWirelessMaxBytes, '\0');
+  for (size_t i = 0; i < message.size(); ++i) message[i] = static_cast<char>(i * 53);
+  std::vector<WirelessDatagram> packets;
+  check(kWirelessPayloadBytes == 200 && kWirelessDatagramBytes == 250 && kWirelessFragments == 21,
+        "ESP-NOW v1 bounds remain unchanged");
+  check(kWirelessLanPayloadBytes == 1400 && kWirelessLanDatagramBytes == 1450,
+        "LAN v2 datagrams fit inside the UDP 1460-byte buffer including HMAC");
+  check(encodeWirelessMessage(WirelessFrameType::Response, 17, 23, 40, message, packets, error,
+                             kWirelessLanPayloadBytes), "encode maximum LAN response");
+  check(packets.size() == 3, "4096-byte LAN message needs only three fragments");
+  for (const auto& packet : packets) {
+    check(packet[4] == 2 && packet.size() + kWirelessTagBytes <= kWirelessLanDatagramBytes,
+          "LAN version and full signed datagram bound");
+    check(decode(packet, kWirelessLanPayloadBytes).payload_bytes == kWirelessLanPayloadBytes,
+          "decoder records the selected non-wire chunk size");
+  }
+  check(packets.front().size() + kWirelessTagBytes == 1450, "maximum LAN datagram is 1450 bytes");
+  WirelessReassembler assembler;
+  for (size_t n = packets.size(); n-- > 0;) {
+    const auto frame = decode(packets[n], kWirelessLanPayloadBytes);
+    check(assembler.accept(frame, 100, complete, error) ==
+          (n == 0 ? WirelessAssemblyResult::Complete : WirelessAssemblyResult::Incomplete),
+          "LAN fragments reassemble out of order using their own offsets");
+    if (n == 2)
+      check(assembler.accept(frame, 101, complete, error) == WirelessAssemblyResult::Duplicate,
+            "identical LAN duplicate does not overwrite data");
+  }
+  check(complete == message, "LAN preserves all 4096 binary bytes");
+  for (size_t n = 0; n < packets.size(); ++n)
+    check(assembler.accept(decode(packets[n], kWirelessLanPayloadBytes), 110, complete, error) ==
+          (n == 2 ? WirelessAssemblyResult::Complete : WirelessAssemblyResult::Incomplete),
+          "completed LAN duplicate may reassemble for existing replay cache");
+
+  for (size_t bytes : {size_t{1}, size_t{200}, size_t{201}, size_t{1399}, size_t{1400},
+                       size_t{1401}, size_t{2799}, size_t{2800}, size_t{2801}, size_t{4095}, size_t{4096}}) {
+    std::vector<WirelessDatagram> boundary;
+    const std::string text = message.substr(0, bytes);
+    check(encodeWirelessMessage(WirelessFrameType::Request, 17, 23, 50, text, boundary, error,
+                               kWirelessLanPayloadBytes), "encode LAN fragment boundary");
+    check(boundary.size() == (bytes + kWirelessLanPayloadBytes - 1) / kWirelessLanPayloadBytes,
+          "LAN exact chunk boundaries never create an empty extra fragment");
+    assembler.reset();
+    for (size_t n = 0; n < boundary.size(); ++n)
+      check(assembler.accept(decode(boundary[n], kWirelessLanPayloadBytes), 0, complete, error) ==
+            (n + 1 == boundary.size() ? WirelessAssemblyResult::Complete : WirelessAssemblyResult::Incomplete),
+            "LAN boundary fragments have exact lengths and offsets");
+    check(complete == text, "LAN boundary message bytes preserved");
+  }
+
+  WirelessFrame frame;
+  const auto rejectPacket = [&](const WirelessDatagram& packet, size_t chunk) {
+    return !decodeWirelessFrame(packet.data(), packet.size(), frame, error, chunk);
+  };
+  check(rejectPacket(packets.back(), kWirelessPayloadBytes), "default ESP-NOW decoder rejects LAN v2");
+  auto bad = packets[0]; bad[4] = 1;
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "LAN decoder rejects v1 even with a large payload");
+  bad = packets[0]; bad[4] = 3;
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "unknown LAN wire version is rejected");
+  bad = packets[0]; bad[7] = 4;
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "LAN count must agree with total bytes");
+  bad = packets[0]; bad[6] = 3;
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "LAN index cannot exceed three-fragment count");
+  bad = packets[0]; bad[28] = 1; bad[29] = 16;
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "LAN total cannot exceed 4096 bytes");
+  bad = packets[0]; bad.pop_back();
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "LAN full fragment cannot be truncated");
+  bad = packets.back(); bad.push_back(0);
+  check(rejectPacket(bad, kWirelessLanPayloadBytes), "LAN final fragment has an exact length");
+
+  std::vector<WirelessDatagram> small_v1, small_v2;
+  check(encodeWirelessMessage(WirelessFrameType::Request, 17, 23, 41, "{}", small_v1, error),
+        "encode short v1 packet");
+  check(encodeWirelessMessage(WirelessFrameType::Request, 17, 23, 41, "{}", small_v2, error,
+                             kWirelessLanPayloadBytes), "encode short v2 packet");
+  check(rejectPacket(small_v1[0], kWirelessLanPayloadBytes) && rejectPacket(small_v2[0], kWirelessPayloadBytes),
+        "short messages cannot silently cross LAN/v1 modes either");
+  assembler.reset();
+  check(assembler.accept(decode(small_v1[0]), 0, complete, error) == WirelessAssemblyResult::Complete &&
+        assembler.accept(decode(small_v2[0], kWirelessLanPayloadBytes), 1, complete, error) == WirelessAssemblyResult::Rejected &&
+        assembler.accept(decode(small_v1[0]), 2, complete, error) == WirelessAssemblyResult::Complete,
+        "short v2 same-sequence message cannot replace or contaminate a v1 stream");
+  assembler.reset();
+  check(assembler.accept(decode(small_v2[0], kWirelessLanPayloadBytes), 0, complete, error) == WirelessAssemblyResult::Complete &&
+        assembler.accept(decode(small_v1[0]), 1, complete, error) == WirelessAssemblyResult::Rejected,
+        "short v1 same-sequence message cannot replace a v2 stream either");
+  for (size_t chunk : {size_t{0}, size_t{201}, size_t{1399}, size_t{1401}, size_t{4096}, std::numeric_limits<size_t>::max()}) {
+    check(!encodeWirelessMessage(WirelessFrameType::Request, 17, 23, 41, "{}", small_v2, error, chunk) && small_v2.empty(),
+          "encoder rejects unsupported chunk sizes before division or allocation");
+    check(rejectPacket(small_v1[0], chunk), "decoder rejects unsupported chunk size");
+    auto invalid = decode(small_v1[0]); invalid.payload_bytes = chunk;
+    assembler.reset();
+    check(assembler.accept(invalid, 0, complete, error) == WirelessAssemblyResult::Rejected,
+          "reassembler independently validates non-wire chunk metadata");
+  }
+  check(!encodeWirelessMessage(WirelessFrameType::Request, 17, 23, 41,
+                              std::string(kWirelessMaxBytes + 1, 'x'), small_v2, error, kWirelessLanPayloadBytes),
+        "LAN application limit remains 4096 bytes");
+
+  std::vector<WirelessDatagram> newer, other_mode;
+  check(encodeWirelessMessage(WirelessFrameType::Response, 17, 23, 41, message, newer, error, kWirelessLanPayloadBytes),
+        "encode newer LAN message");
+  check(encodeWirelessMessage(WirelessFrameType::Response, 17, 23, 99, message, other_mode, error),
+        "encode same stream in other mode");
+  assembler.reset();
+  assembler.accept(decode(packets[0], kWirelessLanPayloadBytes), 0, complete, error);
+  check(assembler.accept(decode(newer[0], kWirelessLanPayloadBytes), 1, complete, error) == WirelessAssemblyResult::Incomplete,
+        "newer LAN sequence supersedes incomplete predecessor");
+  check(assembler.accept(decode(packets[1], kWirelessLanPayloadBytes), 2, complete, error) == WirelessAssemblyResult::Rejected,
+        "LAN high-water mark rejects stale incomplete message");
+  check(assembler.accept(decode(other_mode[0]), 3, complete, error) == WirelessAssemblyResult::Rejected,
+        "another carrier cannot advance or contaminate an established stream without reset");
+  auto changed = decode(newer[1], kWirelessLanPayloadBytes); ++changed.nonce;
+  check(assembler.accept(changed, 4, complete, error) == WirelessAssemblyResult::Rejected, "LAN source nonce remains fixed");
+  changed = decode(newer[1], kWirelessLanPayloadBytes); ++changed.target_nonce;
+  check(assembler.accept(changed, 4, complete, error) == WirelessAssemblyResult::Rejected, "LAN target nonce remains fixed");
+  changed = decode(newer[1], kWirelessLanPayloadBytes); changed.type = WirelessFrameType::Request;
+  check(assembler.accept(changed, 4, complete, error) == WirelessAssemblyResult::Rejected, "LAN frame type remains fixed");
+  check(assembler.accept(decode(newer[1], kWirelessLanPayloadBytes), 5, complete, error) == WirelessAssemblyResult::Incomplete &&
+        assembler.accept(decode(newer[2], kWirelessLanPayloadBytes), 6, complete, error) == WirelessAssemblyResult::Complete &&
+        complete == message, "rejected stream/mode changes leave current LAN assembly intact");
+  assembler.reset();
+  check(assembler.accept(decode(other_mode[0]), 7, complete, error) == WirelessAssemblyResult::Incomplete,
+        "explicit reset permits a switch back to ESP-NOW chunking");
+
+  assembler.reset();
+  assembler.accept(decode(packets[0], kWirelessLanPayloadBytes), 0, complete, error);
+  changed = decode(packets[1], kWirelessLanPayloadBytes); ++changed.crc;
+  check(assembler.accept(changed, 1, complete, error) == WirelessAssemblyResult::Rejected &&
+        assembler.accept(decode(packets[1], kWirelessLanPayloadBytes), 2, complete, error) == WirelessAssemblyResult::Rejected,
+        "LAN metadata mismatch invalidates the sequence permanently");
+  assembler.reset();
+  assembler.accept(decode(packets[0], kWirelessLanPayloadBytes), 0, complete, error);
+  changed = decode(packets[0], kWirelessLanPayloadBytes); changed.payload[0] ^= 1;
+  check(assembler.accept(changed, 1, complete, error) == WirelessAssemblyResult::Rejected,
+        "LAN conflicting duplicate invalidates the sequence");
+  assembler.reset();
+  assembler.accept(decode(packets[0], kWirelessLanPayloadBytes), 0xfffffff0U, complete, error);
+  check(assembler.accept(decode(packets[1], kWirelessLanPayloadBytes), 0x20U, complete, error) == WirelessAssemblyResult::Incomplete &&
+        assembler.accept(decode(packets[2], kWirelessLanPayloadBytes), 0x21U, complete, error) == WirelessAssemblyResult::Complete,
+        "LAN timeout arithmetic tolerates millis wrap");
+  assembler.reset();
+  assembler.accept(decode(packets[0], kWirelessLanPayloadBytes), 0, complete, error);
+  check(assembler.accept(decode(packets[1], kWirelessLanPayloadBytes), kWirelessAssemblyMs, complete, error) == WirelessAssemblyResult::Rejected,
+        "LAN expiry remains bounded without retrying old sequence");
+
+  for (auto type : {WirelessFrameType::Hello, WirelessFrameType::HelloAck}) {
+    check(encodeWirelessMessage(type, 17, type == WirelessFrameType::Hello ? 0 : 23, 42, "", packets, error,
+                               kWirelessLanPayloadBytes), "LAN greeting encodes without application data");
+    check(packets.size() == 1 && packets[0].size() == kWirelessHeaderBytes && packets[0][4] == 2,
+          "LAN greetings remain single empty version-2 frames");
+    assembler.reset();
+    check(assembler.accept(decode(packets[0], kWirelessLanPayloadBytes), 0, complete, error) == WirelessAssemblyResult::Complete &&
+          complete.empty(), "LAN empty greeting reassembles");
+    check(rejectPacket(packets[0], kWirelessPayloadBytes), "v1 refuses empty v2 greetings");
+    auto extra = packets[0]; extra.push_back(0);
+    check(rejectPacket(extra, kWirelessLanPayloadBytes), "greeting cannot hide a payload");
+    check(!encodeWirelessMessage(type, 17, type == WirelessFrameType::Hello ? 0 : 23, 42, "x", packets, error,
+                                 kWirelessLanPayloadBytes), "LAN greeting payload is prohibited");
+  }
+}
+
+void testPresenceFrames() {
+  using namespace ai_maker;
+  std::string error;
+  std::vector<WirelessDatagram> packets;
+  for (size_t chunk : {kWirelessPayloadBytes, kWirelessLanPayloadBytes}) {
+    for (auto type : {static_cast<WirelessFrameType>(5), static_cast<WirelessFrameType>(6)}) {
+      const uint64_t target = static_cast<uint8_t>(type) == 5 ? 0 : 23;
+      check(encodeWirelessMessage(type, 17, target, 42, "", packets, error, chunk),
+            "presence control frame encodes without application data");
+      check(packets.size() == 1 && packets[0].size() == kWirelessHeaderBytes,
+            "presence is one empty control frame");
+      auto frame = decode(packets[0], chunk);
+      check(frame.crc == wirelessCrc32("") && frame.total == 0 && frame.count == 1 && frame.index == 0,
+            "presence frame has canonical empty CRC and fragment shape");
+      auto reject = [&](WirelessDatagram bad) {
+        WirelessFrame rejected;
+        return !decodeWirelessFrame(bad.data(), bad.size(), rejected, error, chunk);
+      };
+      auto bad = packets[0]; bad.push_back('x');
+      check(reject(bad), "presence cannot hide an application payload");
+      bad = packets[0]; bad[30] ^= 1;
+      check(reject(bad), "presence control CRC must be the empty CRC");
+      bad = packets[0]; bad[7] = 2;
+      check(reject(bad), "presence cannot be fragmented");
+      bad = packets[0]; bad[6] = 1;
+      check(reject(bad), "presence fragment index must be zero");
+      check(!encodeWirelessMessage(type, 17, target, 42, "x", packets, error, chunk),
+            "presence rejects application text");
+      check(!encodeWirelessMessage(type, 17, target ? 0 : 23, 42, "", packets, error, chunk),
+            "presence probe is unbound and acknowledgement is boot-bound");
+    }
+  }
 }
 }
 
 int main() {
   using namespace ai_maker;
+  testLanFrames();
+  testPresenceFrames();
   std::string error, complete;
   std::vector<WirelessDatagram> packets;
   const std::string message(4096, 'x');
@@ -182,5 +384,5 @@ int main() {
   check(wirelessAllowedOperation("gpio.write") && wirelessAllowedOperation("session.close") &&
         !wirelessAllowedOperation("device.restore_defaults") && !wirelessAllowedOperation("config.apply") &&
         !wirelessAllowedOperation("servo.move"), "ordinary pin operation whitelist");
-  std::cout << "Wireless frame/profile: fragmentation, CRC, reordering, duplicates, expiry and validation passed\n";
+  std::cout << "Wireless frame/profile: ESP-NOW v1, LAN v2, fragmentation, CRC, reordering, duplicates, expiry and validation passed\n";
 }

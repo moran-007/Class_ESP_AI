@@ -56,6 +56,20 @@ class WirelessWire(ScriptTransport):
 
 
 class WirelessSDKTests(unittest.TestCase):
+    def test_remote_builtin_led_uses_the_existing_led_api_without_local_output(self):
+        robot, wire = self.connect()
+        with robot.wireless.node() as node:
+            node.led.set(red=0, green=8, blue=0)
+            node.led.off()
+            self.assertEqual([(r["op"], r["args"]) for r in wire.remote.requests
+                              if r["op"].startswith("led.")],
+                             [("led.set", dict(red=0, green=8, blue=0)), ("led.off", {})])
+            self.assertFalse(any(r["op"].startswith("led.") for r in wire.requests))
+            before = len(wire.remote.requests)
+            with self.assertRaises(ValueError):
+                node.led.set(red=33, green=0, blue=0)
+            self.assertEqual(len(wire.remote.requests), before)
+
     def connect(self, wire=None, **options):
         wire = wire or WirelessWire()
         robot = Robot(transport=wire, heartbeat_interval=None, timeout=0.04, **options)

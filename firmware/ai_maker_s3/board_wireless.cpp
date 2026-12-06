@@ -1,6 +1,7 @@
 #include "board_wireless.h"
 #include "device_core.h"
 #include "wireless_frame.h"
+#include "wireless_presence.h"
 #include "wireless_types.h"
 #include <Arduino.h>
 #include <WiFi.h>
@@ -40,18 +41,23 @@ bool allowedRequest(const std::string& input, std::string& operation) {
 }
 
 struct BoardWireless::Impl {
-  struct Datagram { uint16_t bytes = 0; uint8_t data[kWirelessDatagramBytes]{}; };
+  struct Datagram { uint16_t bytes = 0; uint8_t data[kWirelessLanDatagramBytes]{}; };
+  // Keep the ESP-NOW callback queue at its existing 250-byte packet budget.
+  struct RadioDatagram { uint16_t bytes = 0; uint8_t data[kWirelessDatagramBytes]{}; };
   static Impl* callback_owner;
   WirelessProfile profile;
   bool configured = false, ready = false, esp_initialized = false, esp_ready = false, udp_bound = false, sending = false, tx_fault = false;
-  std::string error;
+  bool tx_busy = false, has_traffic = false;
+  std::string error, presence_error;
   uint8_t mac[6]{}, peer_mac[6]{}, key[16]{};
   uint64_t nonce = 0, peer_nonce = 0;
   uint32_t sequence = 0, waiting_sequence = 0;
+  uint32_t exchange_deadline = 0, traffic_since = 0;
   bool hello_received = false;
   std::string response, cached_request, cached_response;
   WirelessReassembler assembler;
   WirelessReplayWindow replay;
+  WirelessPresence presence;
   WiFiUDP udp;
   IPAddress peer_ip, bound_ip;
   QueueHandle_t rx = nullptr, tx = nullptr;
@@ -65,6 +71,13 @@ struct BoardWireless::Impl {
     // hardware RNG has the RF entropy source enabled.
     nonce = (static_cast<uint64_t>(esp_random()) << 32) | esp_random();
     if (!nonce) nonce = 1;
+    presence.reset(nonce);
+  }
+  void setReady(bool value) { ready = value; presence.setReady(value, millis()); }
+  void noteTraffic() { has_traffic = true; traffic_since = millis(); }
+  bool traffic(uint32_t now_ms) const {
+    return ready && presence.connected(now_ms) && has_traffic &&
+           static_cast<uint32_t>(now_ms - traffic_since) < kWirelessTrafficMs;
   }
   ~Impl() {
     if (esp_initialized) {
@@ -80,7 +93,7 @@ struct BoardWireless::Impl {
     if (!owner || !owner->rx || !info || !info->src_addr || !data ||
         bytes < static_cast<int>(kWirelessHeaderBytes + kWirelessTagBytes) || bytes > static_cast<int>(kWirelessDatagramBytes) ||
         std::memcmp(info->src_addr, owner->peer_mac, 6)) return;
-    Datagram packet;
+    RadioDatagram packet;
     packet.bytes = static_cast<uint16_t>(bytes);
     std::memcpy(packet.data, data, static_cast<size_t>(bytes));
     xQueueSend(owner->rx, &packet, 0);  // Wi-Fi task: bounded copy only, never Core/GPIO/JSON.
@@ -99,7 +112,8 @@ struct BoardWireless::Impl {
     return true;
   }
   bool verify(const Datagram& packet) const {
-    if (packet.bytes < kWirelessHeaderBytes + kWirelessTagBytes || packet.bytes > kWirelessDatagramBytes) return false;
+    const size_t limit = profile.mode == "lan" ? kWirelessLanDatagramBytes : kWirelessDatagramBytes;
+    if (packet.bytes < kWirelessHeaderBytes + kWirelessTagBytes || packet.bytes > limit) return false;
     const size_t signed_bytes = packet.bytes - kWirelessTagBytes;
     uint8_t tag[kWirelessTagBytes]{};
     if (!authenticate(packet.data, signed_bytes, tag)) return false;
@@ -108,19 +122,29 @@ struct BoardWireless::Impl {
     return difference == 0;
   }
   void refresh() {
-    if (!configured || AI_MAKER_WIRELESS_ROLE == 0) { ready = false; return; }
-    if (profile.mode == "espnow") { ready = esp_ready && !tx_fault; if (ready) ensureNonce(); return; }
+    if (!configured || AI_MAKER_WIRELESS_ROLE == 0) { setReady(false); return; }
+    if (profile.mode == "espnow") {
+      const bool usable = esp_ready && !tx_fault;
+      if (usable) ensureNonce();
+      setReady(usable); return;
+    }
     const bool connected = WiFi.STA.hasIP();
     const IPAddress current = connected ? WiFi.localIP() : IPAddress();
-    if (udp_bound && (!connected || bound_ip != current)) { udp.stop(); udp_bound = false; }
-    if (!connected) { ready = false; error = "wifi_not_connected"; return; }
+    if (udp_bound && (!connected || bound_ip != current)) {
+      udp.stop(); udp_bound = false; setReady(false);
+    }
+    if (!connected) { setReady(false); error = "wifi_not_connected"; return; }
     if (!udp_bound) {
+      // Avoid modem-sleep bursts at DTIM boundaries on the control link.
+      if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) {
+        setReady(false); error = "wifi_power_mode_failed"; return;
+      }
       udp_bound = udp.begin(static_cast<uint16_t>(profile.port)) == 1;
       bound_ip = current;
       error = udp_bound ? "" : "udp_bind_failed";
     }
-    ready = udp_bound;
-    if (ready) ensureNonce();
+    if (udp_bound) ensureNonce();
+    setReady(udp_bound);
   }
   void start(const std::string& stored) {
     if (AI_MAKER_WIRELESS_ROLE == 0 || stored.empty()) return;
@@ -133,7 +157,7 @@ struct BoardWireless::Impl {
     for (size_t i = 0; i < sizeof(key); ++i) key[i] = static_cast<uint8_t>((hex(profile.key[2 * i]) << 4) | hex(profile.key[2 * i + 1]));
     if (profile.mode == "lan") { peer_ip.fromString(profile.peer.c_str()); refresh(); return; }
     for (size_t i = 0; i < 6; ++i) peer_mac[i] = static_cast<uint8_t>((hex(profile.peer[i * 3]) << 4) | hex(profile.peer[i * 3 + 1]));
-    rx = xQueueCreate(32, sizeof(Datagram)); tx = xQueueCreate(1, sizeof(bool));
+    rx = xQueueCreate(32, sizeof(RadioDatagram)); tx = xQueueCreate(1, sizeof(bool));
     if (!rx || !tx) { error = "queue_allocation_failed"; return; }
     WiFi.persistent(false); WiFi.setAutoReconnect(false);
     if (!WiFi.mode(WIFI_STA)) { error = "espnow_start_failed"; return; }
@@ -154,42 +178,74 @@ struct BoardWireless::Impl {
     if (!authenticate(domain, sizeof(domain) - 1, pmk) || esp_now_set_pmk(pmk) != ESP_OK ||
         esp_now_add_peer(&peer) != ESP_OK || esp_now_register_recv_cb(received) != ESP_OK ||
         esp_now_register_send_cb(sent) != ESP_OK) { error = "espnow_peer_failed"; return; }
-    esp_ready = ready = true; ensureNonce(); error.clear();
+    esp_ready = true; ensureNonce(); setReady(true); error.clear();
   }
   bool transmit(WirelessFrameType type, uint64_t target, uint32_t seq, const std::string& text, uint32_t deadline) {
+    const bool presence_frame = type == WirelessFrameType::Probe || type == WirelessFrameType::ProbeAck;
+    std::string& send_error = presence_frame ? presence_error : error;
+    if (tx_busy) { send_error = "transmit_busy"; return false; }
+    tx_busy = true;
+    struct TxGuard { bool& busy; ~TxGuard() { busy = false; } } guard{tx_busy};
     std::vector<WirelessDatagram> packets;
-    if (!ready || !encodeWirelessMessage(type, nonce, target, seq, text, packets, error)) return false;
+    const size_t payload_bytes = profile.mode == "lan" ? kWirelessLanPayloadBytes : kWirelessPayloadBytes;
+    if (!ready) { send_error = "wireless_not_ready"; return false; }
+    if (!encodeWirelessMessage(type, nonce, target, seq, text, packets, send_error, payload_bytes)) return false;
     for (auto& bytes : packets) {
-      if (expired(deadline)) { error = "send_deadline"; return false; }
+      if (expired(deadline)) { send_error = "send_deadline"; return false; }
       uint8_t tag[kWirelessTagBytes]{};
-      if (!authenticate(bytes.data(), bytes.size(), tag)) { error = "authentication_unavailable"; return false; }
+      if (!authenticate(bytes.data(), bytes.size(), tag)) { send_error = "authentication_unavailable"; return false; }
       bytes.insert(bytes.end(), tag, tag + sizeof(tag));
       if (profile.mode == "espnow") {
-        if (tx_fault || esp_now_send(peer_mac, bytes.data(), bytes.size()) != ESP_OK) { error = "espnow_send_failed"; return false; }
+        if (tx_fault || esp_now_send(peer_mac, bytes.data(), bytes.size()) != ESP_OK) { send_error = "espnow_send_failed"; return false; }
         bool success = false;
-        if (expired(deadline)) { tx_fault = true; ready = false; error = "send_deadline"; return false; }
+        if (expired(deadline)) { tx_fault = true; setReady(false); send_error = "send_deadline"; return false; }
         const uint32_t remaining = static_cast<uint32_t>(deadline - millis());
         const uint32_t wait_ms = std::min<uint32_t>(50, remaining);
         if (!xQueueReceive(tx, &success, pdMS_TO_TICKS(std::max<uint32_t>(1, wait_ms)))) {
           // An uncorrelated late send callback must never acknowledge a later fragment.
-          tx_fault = true; ready = false; error = "espnow_send_callback_timeout"; return false;
+          tx_fault = true; setReady(false); send_error = "espnow_send_callback_timeout"; return false;
         }
-        if (!success) { error = "espnow_delivery_failed"; return false; }
+        if (!success) { send_error = "espnow_delivery_failed"; return false; }
       } else {
         if (!udp.beginPacket(peer_ip, static_cast<uint16_t>(profile.port)) ||
             udp.write(bytes.data(), bytes.size()) != bytes.size() || !udp.endPacket()) {
-          error = "udp_send_failed"; return false;
+          send_error = "udp_send_failed"; return false;
         }
-        delay(1);
+        delay(4);  // At most three LAN v2 fragments; no action retry.
       }
     }
+    if (type == WirelessFrameType::Request || type == WirelessFrameType::Response) noteTraffic();
     return true;
   }
+  bool transmitPresence(WirelessFrameType type, uint64_t target, uint32_t seq) {
+    const uint32_t now_ms = millis();
+    uint32_t deadline = now_ms + 50;
+    if (sending) {
+      if (expired(exchange_deadline)) return false;
+      if (static_cast<uint32_t>(exchange_deadline - now_ms) < 50) deadline = exchange_deadline;
+    }
+    return transmit(type, target, seq, "", deadline);
+  }
+  void probe() {
+    const uint32_t now_ms = millis();
+    presence.setReady(ready, now_ms);
+    if (!ready) return;
+    uint32_t health_sequence = 0;
+    if (presence.nextProbe(now_ms, health_sequence)) {
+      if (transmitPresence(WirelessFrameType::Probe, 0, health_sequence)) presence_error.clear();
+    } else if (presence.exhausted()) presence_error = "presence_sequence_exhausted";
+  }
   bool receive(Datagram& packet) {
-    if (profile.mode == "espnow") return rx && xQueueReceive(rx, &packet, 0);
+    if (profile.mode == "espnow") {
+      RadioDatagram radio;
+      if (!rx || !xQueueReceive(rx, &radio, 0)) return false;
+      packet.bytes = radio.bytes;
+      std::memcpy(packet.data, radio.data, radio.bytes);
+      return true;
+    }
     const int bytes = udp.parsePacket();
     if (bytes <= 0) return false;
-    if (bytes < static_cast<int>(kWirelessHeaderBytes + kWirelessTagBytes) || bytes > static_cast<int>(kWirelessDatagramBytes) ||
+    if (bytes < static_cast<int>(kWirelessHeaderBytes + kWirelessTagBytes) || bytes > static_cast<int>(kWirelessLanDatagramBytes) ||
         udp.remoteIP() != peer_ip || udp.remotePort() != static_cast<uint16_t>(profile.port)) {
       udp.flush(); packet.bytes = 0; return true;
     }
@@ -207,7 +263,24 @@ struct BoardWireless::Impl {
       if (core) core->tick(millis());
       if (!verify(packet)) continue;
       WirelessFrame frame;
-      if (!decodeWirelessFrame(packet.data, packet.bytes - kWirelessTagBytes, frame, error)) continue;
+      const size_t payload_bytes = profile.mode == "lan" ? kWirelessLanPayloadBytes : kWirelessPayloadBytes;
+      std::string decode_error;
+      if (!decodeWirelessFrame(packet.data, packet.bytes - kWirelessTagBytes, frame, decode_error, payload_bytes)) {
+        const auto type = static_cast<WirelessFrameType>(packet.data[5]);
+        if (type == WirelessFrameType::Probe || type == WirelessFrameType::ProbeAck) presence_error = decode_error;
+        else error = decode_error;
+        continue;
+      }
+      // Health control never selects an application peer, advances an action
+      // sequence, touches its reassembler/replay/cache, or counts as traffic.
+      if (frame.type == WirelessFrameType::Probe) {
+        transmitPresence(WirelessFrameType::ProbeAck, frame.nonce, frame.sequence);
+        continue;
+      }
+      if (frame.type == WirelessFrameType::ProbeAck) {
+        if (presence.acceptAck(frame.nonce, frame.target_nonce, frame.sequence, millis())) presence_error.clear();
+        continue;
+      }
       if (AI_MAKER_WIRELESS_ROLE == 1) {
         if (!sending || frame.target_nonce != nonce || frame.sequence != waiting_sequence) continue;
         if (frame.type == WirelessFrameType::HelloAck) {
@@ -216,7 +289,9 @@ struct BoardWireless::Impl {
         }
         if (frame.type != WirelessFrameType::Response || !hello_received || frame.nonce != peer_nonce) continue;
         std::string assembled;
-        if (assembler.accept(frame, millis(), assembled, error) == WirelessAssemblyResult::Complete) response = std::move(assembled);
+        if (assembler.accept(frame, millis(), assembled, error) == WirelessAssemblyResult::Complete) {
+          response = std::move(assembled); noteTraffic();
+        }
         continue;
       }
       if (AI_MAKER_WIRELESS_ROLE != 2 || !core) continue;
@@ -235,6 +310,7 @@ struct BoardWireless::Impl {
       if (replay.inspect(frame.nonce, frame.sequence) == WirelessReplayResult::Stale) continue;
       std::string request;
       if (assembler.accept(frame, millis(), request, error) != WirelessAssemblyResult::Complete) continue;
+      noteTraffic();
       if (replay.inspect(frame.nonce, frame.sequence) == WirelessReplayResult::Duplicate) {
         if (request == cached_request) transmit(WirelessFrameType::Response, frame.nonce, frame.sequence, cached_response, millis() + 1000);
         continue;
@@ -243,7 +319,7 @@ struct BoardWireless::Impl {
       cached_request = request;
       std::string operation;
       if (!allowedRequest(request, operation)) {
-        cached_response = rejected(request, "UNSUPPORTED_OPERATION", "Wireless supports ordinary GPIO/ADC/PWM and session operations only");
+        cached_response = rejected(request, "UNSUPPORTED_OPERATION", "Wireless supports LED, GPIO/ADC/PWM, sessions and runtime screen/page commands only");
       } else if (operation == "adc.read") {
         JsonDocument document; deserializeJson(document, request);
         const auto pin = document["args"]["pin"];
@@ -255,6 +331,7 @@ struct BoardWireless::Impl {
         cached_response = rejected(request, "RESPONSE_TOO_LARGE", "Wireless reply exceeds 4096 bytes; request a smaller pins.list page");
       transmit(WirelessFrameType::Response, frame.nonce, frame.sequence, cached_response, millis() + 1000);
     }
+    probe();
   }
 };
 BoardWireless::Impl* BoardWireless::Impl::callback_owner = nullptr;
@@ -265,7 +342,12 @@ void BoardWireless::begin(const std::string& stored) {
   if (AI_MAKER_WIRELESS_ROLE == 0) return;
   impl_ = new Impl(); impl_->start(stored);
 }
-void BoardWireless::service(DeviceCore& core) { if (impl_) impl_->poll(&core); }
+void BoardWireless::service(DeviceCore& core) {
+  if (impl_) impl_->poll(&core);
+  const uint32_t now_ms = millis();
+  core.updateWirelessIndicator(impl_ && impl_->ready && impl_->presence.connected(now_ms),
+                               impl_ && impl_->traffic(now_ms), now_ms);
+}
 bool BoardWireless::usesEspNow() const { return impl_ && impl_->configured && impl_->profile.mode == "espnow"; }
 std::string BoardWireless::status() const {
   JsonDocument document;
@@ -273,6 +355,14 @@ std::string BoardWireless::status() const {
   document["mode"] = impl_ && impl_->configured ? impl_->profile.mode : "off";
   document["configured"] = impl_ && impl_->configured;
   document["ready"] = impl_ && impl_->ready;
+  const uint32_t now_ms = millis();
+  document["peer_connected"] = impl_ && impl_->ready && impl_->presence.connected(now_ms);
+  uint32_t age_ms = 0;
+  // Age since the latest matching authenticated ProbeAck; null before any Ack.
+  if (impl_ && impl_->presence.lastSeenAge(now_ms, age_ms)) document["peer_last_seen_ms"] = age_ms;
+  else document["peer_last_seen_ms"] = nullptr;
+  document["traffic"] = impl_ && impl_->traffic(now_ms);
+  document["presence_error"] = impl_ ? impl_->presence_error : "";
   char mac[18]{};
   uint8_t address[6]{};
   if (impl_) std::memcpy(address, impl_->mac, sizeof(address)); else esp_read_mac(address, ESP_MAC_WIFI_STA);
@@ -294,11 +384,17 @@ bool BoardWireless::exchange(const std::string& request, std::string& response, 
   if (!link.ready || link.sending || link.sequence == std::numeric_limits<uint32_t>::max()) { error = "WIRELESS_NOT_READY"; return false; }
   std::string operation;
   if (!allowedRequest(request, operation)) { error = "UNSUPPORTED_OPERATION"; return false; }
-  const uint32_t deadline = millis() + 1000;
+  // ST7735 cold init includes >=1160 ms of library reset/sleep-out waits.
+  // Closing a session may also initialize its saved default page. Keep these
+  // bounded below the SDK's default 2 s USB timeout without retrying actions.
+  const bool initializes_display = operation == "pages.show" || operation == "pages.text" ||
+                                   operation == "display.begin" || operation == "session.close";
+  const uint32_t deadline = millis() + (initializes_display ? 1800 : 1000);
+  link.exchange_deadline = deadline;
   link.sending = true; link.hello_received = false; link.response.clear(); link.assembler.reset();
   link.waiting_sequence = ++link.sequence;
   const auto finish = [&](const char* code) {
-    link.sending = false; link.waiting_sequence = 0;
+    link.sending = false; link.waiting_sequence = 0; link.exchange_deadline = 0;
     if (code) { error = code; return false; }
     response = link.response; error.clear(); return true;
   };

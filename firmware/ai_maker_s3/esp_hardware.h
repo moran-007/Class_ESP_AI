@@ -54,6 +54,8 @@ class EspHardware final : public Hardware {
   bool wirelessAvailable() const override;
   std::string wirelessStatus() const override { return wireless_.status(); }
   bool saveWirelessProfile(const std::string& profile) override;
+  std::string loadWirelessIndicator() override;
+  bool saveWirelessIndicator(const std::string& settings) override;
   bool wirelessExchange(const std::string& request, std::string& response, std::string& error) override {
     return wireless_.exchange(request, response, error);
   }

@@ -8,12 +8,14 @@
 namespace ai_maker {
 constexpr size_t kWirelessMaxBytes = 4096;
 constexpr size_t kWirelessPayloadBytes = 200;
+constexpr size_t kWirelessLanPayloadBytes = 1400;
 constexpr size_t kWirelessHeaderBytes = 34;
 constexpr size_t kWirelessTagBytes = 16;
 constexpr size_t kWirelessDatagramBytes = kWirelessHeaderBytes + kWirelessPayloadBytes + kWirelessTagBytes;
+constexpr size_t kWirelessLanDatagramBytes = kWirelessHeaderBytes + kWirelessLanPayloadBytes + kWirelessTagBytes;
 constexpr size_t kWirelessFragments = (kWirelessMaxBytes + kWirelessPayloadBytes - 1) / kWirelessPayloadBytes;
 constexpr uint32_t kWirelessAssemblyMs = 750;
-enum class WirelessFrameType : uint8_t { Request = 1, Response = 2, Hello = 3, HelloAck = 4 };
+enum class WirelessFrameType : uint8_t { Request = 1, Response = 2, Hello = 3, HelloAck = 4, Probe = 5, ProbeAck = 6 };
 using WirelessDatagram = std::vector<uint8_t>;
 struct WirelessFrame {
   WirelessFrameType type = WirelessFrameType::Request;
@@ -21,19 +23,23 @@ struct WirelessFrame {
   uint32_t sequence = 0, crc = 0;
   uint16_t total = 0;
   uint8_t index = 0, count = 0;
+  size_t payload_bytes = kWirelessPayloadBytes;  // Local codec metadata, not an extra wire field.
   std::string payload;
 };
 
 uint32_t wirelessCrc32(const std::string& text);
 // Codec contains no crypto. BoardWireless appends/verifies the 16-byte HMAC tag
 // before any decoded datagram reaches the reassembler.
+// Select 200-byte/v1 ESP-NOW or 1400-byte/v2 LAN explicitly; modes do not mix.
 bool encodeWirelessMessage(WirelessFrameType type, uint64_t nonce, uint64_t target_nonce, uint32_t sequence,
-                           const std::string& text, std::vector<WirelessDatagram>& packets, std::string& error);
-bool decodeWirelessFrame(const uint8_t* data, size_t bytes, WirelessFrame& frame, std::string& error);
+                           const std::string& text, std::vector<WirelessDatagram>& packets, std::string& error,
+                           size_t payload_bytes = kWirelessPayloadBytes);
+bool decodeWirelessFrame(const uint8_t* data, size_t bytes, WirelessFrame& frame, std::string& error,
+                         size_t payload_bytes = kWirelessPayloadBytes);
 enum class WirelessAssemblyResult { Incomplete, Complete, Duplicate, Rejected };
 class WirelessReassembler {
  public:
-  // One (source nonce, target nonce, type) stream per reset. Sequence only moves
+  // One (source nonce, target nonce, type, payload size) stream per reset. Sequence only moves
   // forward, including incomplete messages; callers explicitly reset on a new
   // authenticated peer boot. Completed same-sequence duplicates may reassemble.
   WirelessAssemblyResult accept(const WirelessFrame& frame, uint32_t now_ms, std::string& complete, std::string& error);

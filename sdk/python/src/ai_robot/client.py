@@ -24,6 +24,7 @@ from .wifi import Wifi
 from .voice import RobotVoice
 from .clock import Clock
 from .wireless import Wireless
+from .led_colors import _named_rgb, _rgb_channels
 
 MAX_LINE = 4096
 PROTOCOL_VERSION = 1
@@ -242,6 +243,76 @@ class Robot:
     def get_status(self) -> dict[str, Any]:
         return self._request("device.status")
 
+    def NOW(self, mac: str, *, index: int = 1, channel: int = 6) -> str:
+        return self.wireless.NOW(mac, index=index, channel=channel)
+
+    def mac(self) -> str:
+        return self.wireless.mac()
+
+    def ip(self, index=None, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(index, address, port=port)
+
+    def ip1(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(1, address, port=port)
+
+    def ip2(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(2, address, port=port)
+
+    def ip3(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(3, address, port=port)
+
+    def ip4(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(4, address, port=port)
+
+    def ip5(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(5, address, port=port)
+
+    def ip6(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(6, address, port=port)
+
+    def ip7(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(7, address, port=port)
+
+    def ip8(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(8, address, port=port)
+
+    def ip9(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(9, address, port=port)
+
+    def ip10(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(10, address, port=port)
+
+    def ip11(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(11, address, port=port)
+
+    def ip12(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(12, address, port=port)
+
+    def ip13(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(13, address, port=port)
+
+    def ip14(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(14, address, port=port)
+
+    def ip15(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(15, address, port=port)
+
+    def ip16(self, address=None, *, port: int = 8765) -> str:
+        return self.wireless.ip(16, address, port=port)
+
+    def pairing_code(self, code=None, *, index: int = 1) -> str:
+        return self.wireless.pairing_code(code, index=index)
+
+    配对码 = pairing_code
+
+    def pair(self, index: int = 1) -> dict:
+        return self.wireless.pair(index)
+
+    配对 = pair
+
+    def 从机(self, index=None):
+        return self.wireless.node(index)
+
     def setwifi(self, name: str, password: str, *, progress: bool = True) -> dict[str, Any]:
         """Provision Wi-Fi, reporting progress to stdout unless disabled."""
         return self.wifi.provision(name, password, progress=progress)
@@ -349,10 +420,16 @@ class Robot:
         finally:
             if disconnect:
                 try:
-                    self._transport.close()
+                    # A pairing operation owns wireless._lock before USB.
+                    # Restore has released USB here, so cleanup cannot invert
+                    # that order or keep a staged key after this direct close.
+                    self.wireless._discard_draft()
                 finally:
-                    if self._thread is not None and self._thread is not threading.current_thread():
-                        self._thread.join(self._timeout + 1.0)
+                    try:
+                        self._transport.close()
+                    finally:
+                        if self._thread is not None and self._thread is not threading.current_thread():
+                            self._thread.join(self._timeout + 1.0)
 
     def start(self) -> dict[str, Any]:
         """Finish set() and initialize requested screen/audio; never move servos.
@@ -609,22 +686,10 @@ class _LED:
 
     def color(self, name: str, brightness: int = 16) -> dict[str, Any]:
         """Set a named color using the same 0..32 per-channel limit as set()."""
-        colors = {
-            "red": (1, 0, 0), "green": (0, 1, 0), "blue": (0, 0, 1),
-            "yellow": (1, 1, 0), "white": (1, 1, 1), "off": (0, 0, 0),
-        }
-        if not isinstance(name, str) or name not in colors:
-            raise ValueError("颜色须为 red/green/blue/yellow/white/off")
-        _integer(brightness, "brightness", 0, 32)
-        red, green, blue = colors[name]
-        return self.set(red=red * brightness, green=green * brightness, blue=blue * brightness)
+        return self.set(**_named_rgb(name, brightness))
 
     def set(self, *, red: int = 0, green: int = 0, blue: int = 0) -> dict[str, Any]:
-        return self._robot._request("led.set", {
-            "red": _integer(red, "red", 0, 32),
-            "green": _integer(green, "green", 0, 32),
-            "blue": _integer(blue, "blue", 0, 32),
-        })
+        return self._robot._request("led.set", _rgb_channels(red=red, green=green, blue=blue))
 
     def off(self) -> dict[str, Any]:
         return self._robot._request("led.off")

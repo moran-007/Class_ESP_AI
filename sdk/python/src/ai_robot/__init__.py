@@ -21,4 +21,4 @@ __all__ = [
     "validate_project", "load_project", "AudioClip", "load_audio_url", "Program",
     "VoiceClient", "VoiceError", "VoiceReply",
 ]
-__version__ = "0.12.0.dev0"
+__version__ = "0.12.0.dev5"

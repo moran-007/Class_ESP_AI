@@ -16,6 +16,8 @@ class BoardWireless {
   BoardWireless& operator=(const BoardWireless&) = delete;
   void begin(const std::string& stored);
   void service(DeviceCore& core);
+  // peer_last_seen_ms is age since a matching authenticated ProbeAck, or null
+  // before any such Ack. Presence and application traffic reveal no boot/key.
   std::string status() const;
   bool exchange(const std::string& request, std::string& response, std::string& error);
   bool usesEspNow() const;

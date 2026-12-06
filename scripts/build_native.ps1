@@ -13,7 +13,7 @@ $coreDirectory = Join-Path $projectRoot 'firmware\ai_maker_s3'
 $nativeDirectory = Join-Path $projectRoot 'tests\native'
 $outputDirectory = Join-Path $projectRoot 'build-native'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_wireless.cpp', 'wireless_types.cpp', 'wireless_frame.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
+$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_wireless.cpp', 'wireless_types.cpp', 'wireless_frame.cpp', 'wireless_presence.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
 $coreObjects = @()
 foreach ($source in $coreSources) {
     $object = Join-Path $outputDirectory (([IO.Path]::GetFileNameWithoutExtension($source)) + '.o')
@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Counter runtime tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Page-program runtime test compilation failed.' }
 & (Join-Path $outputDirectory 'test_program_pages_core.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Page-program runtime tests failed.' }
-foreach ($testName in @('test_interactive_program', 'test_clock_core', 'test_wireless_core', 'test_wireless_frame')) {
+foreach ($testName in @('test_interactive_program', 'test_clock_core', 'test_wireless_core', 'test_wireless_frame', 'test_wireless_presence', 'test_wireless_indicator')) {
     & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory "$testName.cpp") '-o' (Join-Path $outputDirectory "$testName.exe")
     if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $testName" }
     & (Join-Path $outputDirectory "$testName.exe")

@@ -137,7 +137,7 @@ void DeviceCore::begin() {
   // WS2812 latches can outlive an MCU reset or a diagnostic app replacement.
   led_driver_ok_ = hardware_.writeLed(0, 0, 0);
   const std::string state = hardware_.loadState();
-  if (state.empty()) { loadProgram(); return; }
+  if (state.empty()) { loadProgram(); loadWirelessIndicator(); return; }
   JsonDocument doc; std::array<ServoSpec, kMaxServos> next{}; DisplaySpec next_display;
   size_t count = 0; std::string error;
   const bool valid = state.size() <= kMaxLine && singleObject(state) &&
@@ -155,6 +155,7 @@ void DeviceCore::begin() {
     return;
   }
   loadProgram();
+  loadWirelessIndicator();
   if (!maintenance_ && !program_boot_pending_) resumeDefaultPage();
   // Restoring a mapping never attaches LEDC or moves a servo.
 }
@@ -173,7 +174,8 @@ bool DeviceCore::stopOutputs() {
   if (display_stopped) {
     standalone_active_ = false; shown_page_.clear(); page_text_overrides_.clear();
   }
-  if (led_[0] || led_[1] || led_[2] || !led_driver_ok_) {
+  if (wireless_indicator_.mode != WirelessIndicatorSpec::Mode::Rgb &&
+      (led_[0] || led_[1] || led_[2] || !led_driver_ok_)) {
     led_driver_ok_ = hardware_.writeLed(0, 0, 0);
     if (led_driver_ok_) led_ = {{0, 0, 0}};
   }
@@ -186,7 +188,8 @@ bool DeviceCore::stopOutputs() {
     if (servo.active) hardware_.releasePin(servo.pin);
     servo.active = false;
   }
-  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped;
+  const bool indicator_stopped = applyWirelessIndicator();
+  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && indicator_stopped;
   if (stopped) restoreProgramConfiguration();
   return stopped;
 }
@@ -202,6 +205,7 @@ void DeviceCore::tick(uint32_t now_ms) {
     failProgram("Program page rendering failed");
   if (hardware_.wifiAvailable()) tickWifi(now_ms);
   if (hardware_.clockAvailable()) tickClock(now_ms);
+  applyWirelessIndicator();
 }
 ServoSpec* DeviceCore::findServo(const std::string& name) {
   for (size_t i = 0; i < servo_count_; ++i) if (servos_[i].name == name) return &servos_[i];
@@ -237,6 +241,7 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
         next.min_pulse_us < 500 || next.max_pulse_us > 2500 || next.min_pulse_us >= next.max_pulse_us) {
       error = "Servo name, GPIO, angle limits or pulse calibration is invalid"; return false;
     }
+    if (wirelessIndicatorPin(next.pin)) { error = "RESOURCE_CONFLICT: GPIO is reserved by wireless indicator"; return false; }
     for (size_t i = 0; i < count; ++i) if (out[i].name == next.name || out[i].pin == next.pin) {
       error = "Servo names and pins must be unique"; return false;
     }
@@ -266,6 +271,7 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
     for (size_t i = 0; i < pins.size(); ++i) {
       if (i == pins.size() - 1 && pins[i] == -1) continue;
       if (!validPin(pins[i]) || reservedPin(pins[i])) { error = "Display GPIO is invalid or reserved"; return false; }
+      if (wirelessIndicatorPin(pins[i])) { error = "RESOURCE_CONFLICT: GPIO is reserved by wireless indicator"; return false; }
       for (size_t j = 0; j < i; ++j) if (pins[i] == pins[j]) { error = "Display GPIOs must be unique"; return false; }
       for (size_t j = 0; j < count; ++j) if (pins[i] == out[j].pin) { error = "Display GPIO conflicts with servo"; return false; }
     }
@@ -326,7 +332,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const auto args = request["args"].as<JsonObjectConst>();
   auto data = response["data"].to<JsonObject>();
   if (op == "device.info") {
-    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.11.0-dev";
+    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.11.0-dev.6";
     data["protocol_version"] = 1; data["target"] = "esp32s3";
     data["board_profile"] = std::string("s3-n16r8-rgb") + std::to_string(kBuiltinRgbPin) + "-v1";
     data["boot_id"] = hardware_.bootId();
@@ -334,6 +340,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     for (const auto* name : {"gpio", "adc", "pwm", "servo", "configurable_servo_pins"}) caps[name] = true;
     caps["builtin_led"] = true;
     caps["display"] = true; caps["configurable_display_pins"] = true;
+    caps["wireless_indicator"] = hardware_.wirelessAvailable();
+    caps["wireless_indicator_colors"] = hardware_.wirelessAvailable();
     caps["display_bitmap"] = true;
     caps["pages"] = true; caps["page_images"] = true; caps["page_startup"] = true;
     caps["audio_in"] = kAudioTransportSupported; caps["audio_out"] = kAudioTransportSupported;
@@ -352,6 +360,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["recovery_boot"] = hardware_.recoveryBootAvailable();
     caps["wifi_provisioning"] = hardware_.wifiAvailable();
     caps["wireless_bridge"] = hardware_.wirelessAvailable();
+    caps["wireless_display"] = hardware_.wirelessAvailable();
     auto panels = data["display_panels"].to<JsonArray>();
     for (const auto* panel : {"st7789_240x320", "st7789_240x240", "st7735s_128x160"}) panels.add(panel);
     auto builtin = data["builtin_led"].to<JsonObject>();
@@ -430,7 +439,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
         item["analog_output"] = false; item["pwm_output"] = true;
       }
       const auto* servo = servoForPin(pin);
-      if (reserved) item["owner"] = "system";
+      if (wirelessIndicatorPin(pin) || (pin == kBuiltinRgbPin && wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Rgb)) item["owner"] = "wireless_indicator";
+      else if (reserved) item["owner"] = "system";
       else if (audioPin(pin)) item["owner"] = pin == audio_.din ? "audio:mic_in" : "audio:output";
       else if (displayPin(display_, pin)) item["owner"] = "display";
       else if (servo) item["owner"] = std::string("servo:") + servo->name;
@@ -468,6 +478,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
   if (op == "wireless.configure") return dispatchWireless(op, args, response);
+  if (op == "wireless.indicator.configure") return dispatchWireless(op, args, response);
   if (op == "session.close") {
     const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};
@@ -480,7 +491,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     data["stopped"] = true; return;
   }
   if (op == "maintenance.enter") {
-    const bool stopped = stopOutputs(); maintenance_ = true;
+    maintenance_ = true;
+    const bool stopped = stopOutputs();
     if (!hardware_.saveState(stateBlob(true, revision_, servos_, servo_count_, display_))) {
       storage_fault_ = true;
       return fail(response, "STORAGE_ERROR", "Maintenance flag was not saved; do not rewire yet");
@@ -498,7 +510,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     if (!args["config"].is<JsonObjectConst>()) return fail(response, "CONFIG_INVALID", "config must be an object");
     std::array<ServoSpec, kMaxServos> next{}; size_t count = 0; DisplaySpec next_display; std::string error;
     if (!parseConfig(args["config"].as<JsonObjectConst>(), next, count, next_display, error))
-      return fail(response, "CONFIG_INVALID", error.c_str());
+      return fail(response, error.compare(0, 17, "RESOURCE_CONFLICT") == 0 ? "RESOURCE_CONFLICT" : "CONFIG_INVALID", error.c_str());
     if (revision_ == std::numeric_limits<uint32_t>::max()) return fail(response, "CONFIG_INVALID", "Configuration revision exhausted");
     const auto revision = revision_ + 1;
     if (!stopOutputs()) return fail(response, "HARDWARE_ERROR", "Release old outputs before changing mappings");
@@ -517,7 +529,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     if (storage_fault_) return fail(response, "STORAGE_ERROR", "Repair and save configuration before leaving maintenance");
     if (!hardware_.saveState(stateBlob(false, revision_, servos_, servo_count_, display_)))
       return fail(response, "STORAGE_ERROR", "Maintenance flag could not be cleared");
-    maintenance_ = false; data["maintenance"] = false; return;
+    maintenance_ = false; applyWirelessIndicator(); data["maintenance"] = false; return;
   }
   if (op.compare(0, 8, "program.") == 0) return dispatchProgram(op, args, response, now_ms);
   if (program_context_active_ && !internal_program_action_) {
@@ -535,6 +547,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "wireless.request") return dispatchWireless(op, args, response);
   if (op.compare(0, 8, "display.") == 0) return dispatchDisplay(op, args, response);
   if (op == "led.set" || op == "led.off") {
+    if (wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Rgb)
+      return fail(response, "RESOURCE_CONFLICT", "RGB is reserved by wireless indicator; disable it before LED operations");
     std::array<int, 3> next{};
     const char* colors[] = {"red", "green", "blue"};
     if (op == "led.set") for (size_t i = 0; i < 3; ++i) {
@@ -572,6 +586,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const int pin = args["pin"].as<int>();
   if (!validPin(pin)) return fail(response, "PIN_INVALID", "GPIO does not exist on ESP32-S3");
   if (reservedPin(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
+  if (wirelessIndicatorPin(pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is reserved by wireless indicator");
   if (servoForPin(pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is assigned to a configured servo");
   if (displayPin(display_, pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is assigned to display");
   if (audioPin(pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is assigned to I2S audio");

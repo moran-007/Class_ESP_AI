@@ -86,7 +86,8 @@ bool parseWirelessProfile(JsonObjectConst object, WirelessProfile& profile, std:
 
 bool wirelessAllowedOperation(const std::string& op) {
   for (const auto* allowed : {"device.info", "device.status", "pins.list", "session.open", "session.heartbeat",
-       "session.close", "outputs.stop", "gpio.setup", "gpio.read", "gpio.write", "gpio.release", "adc.read", "pwm.write"})
+       "session.close", "outputs.stop", "led.set", "led.off", "gpio.setup", "gpio.read", "gpio.write", "gpio.release", "adc.read", "pwm.write",
+       "pages.info", "pages.show", "pages.text", "display.begin", "display.fill", "display.text", "display.brightness", "display.release"})
     if (op == allowed) return true;
   return false;
 }

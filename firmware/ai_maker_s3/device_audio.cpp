@@ -83,6 +83,7 @@ void DeviceCore::dispatchAudio(const std::string& op, JsonObjectConst args, Json
       const int pin = pins[i];
       if (i >= 2 && pin == -1) continue;
       if (!validPin(pin) || reservedPin(pin)) return fail(response, "CONFIG_INVALID", "Audio GPIO is invalid or reserved");
+      if (wirelessIndicatorPin(pin)) return fail(response, "RESOURCE_CONFLICT", "Audio GPIO is reserved by wireless indicator");
       for (size_t j = 0; j < i; ++j) if (pin == pins[j])
         return fail(response, "CONFIG_INVALID", "Audio signals must use distinct GPIOs");
       if (servoForPin(pin) || (display_.enabled && (pin == display_.sck || pin == display_.mosi ||

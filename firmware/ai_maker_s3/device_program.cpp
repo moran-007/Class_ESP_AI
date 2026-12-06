@@ -113,6 +113,9 @@ void DeviceCore::restoreProgramConfiguration() {
 
 bool DeviceCore::startProgram(uint32_t now_ms, bool interactive) {
   if (program_.canonical.empty() || maintenance_ || storage_fault_) return false;
+  if (programIndicatorConflict(program_)) {
+    program_error_ = "RESOURCE_CONFLICT: Saved program uses the wireless indicator output"; return false;
+  }
   if (interactive && (program_.schema_version != 2 || session_.empty())) {
     program_error_ = "Interactive mode requires schema2 and an owning USB session"; return false;
   }
@@ -350,6 +353,8 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
     if (program_.canonical.empty()) return rejectProgram(response, "DEVICE_NOT_FOUND", "No saved program");
     if (interactive && program_.schema_version != 2)
       return rejectProgram(response, "PROGRAM_INVALID", "Interactive mode requires schema2");
+    if (programIndicatorConflict(program_))
+      return rejectProgram(response, "RESOURCE_CONFLICT", "Saved program uses the wireless indicator output; disable the indicator before starting");
     if (!startProgram(now_ms, interactive)) return rejectProgram(response, "HARDWARE_ERROR", program_error_);
     writeProgramInfo(data); return;
   }
@@ -362,7 +367,9 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
         !args["loop"].is<bool>() || !args["autostart"].is<bool>())
       return rejectProgram(response, "INVALID_ARGUMENT", "save requires program, boolean loop and autostart");
     std::string error;
-    if (!validateProgram(jsonProgram(args["program"]), next, error)) return rejectProgram(response, "PROGRAM_INVALID", error);
+    if (!validateProgram(jsonProgram(args["program"]), next, error))
+      return rejectProgram(response, error.compare(0, 17, "RESOURCE_CONFLICT") == 0 ? "RESOURCE_CONFLICT" : "PROGRAM_INVALID", error);
+    if (programIndicatorConflict(next)) return rejectProgram(response, "RESOURCE_CONFLICT", "Program uses the wireless indicator output");
     enabled = args["autostart"]; loop = args["loop"];
     if (next.has_counter && loop) return rejectProgram(response, "PROGRAM_INVALID", "Counter runs continuously; use loop=false");
   } else {
