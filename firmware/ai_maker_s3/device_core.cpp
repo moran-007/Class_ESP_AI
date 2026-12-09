@@ -133,6 +133,7 @@ bool DeviceCore::reservedPin(int pin) {
 bool DeviceCore::adcPin(int pin) { return pin >= 1 && pin <= 20 && !reservedPin(pin); }
 void DeviceCore::begin() {
   if (hardware_.wifiAvailable()) loadWifi();
+  if (hardware_.clockAvailable()) loadClock();
   // WS2812 latches can outlive an MCU reset or a diagnostic app replacement.
   led_driver_ok_ = hardware_.writeLed(0, 0, 0);
   const std::string state = hardware_.loadState();
@@ -144,10 +145,9 @@ void DeviceCore::begin() {
       integer(doc["state_version"]) && (doc["state_version"].as<int>() == 1 || doc["state_version"].as<int>() == 2) &&
       doc["revision"].is<uint32_t>() && !doc["revision"].is<bool>() &&
       doc["maintenance"].is<bool>() && doc["config"].is<JsonObjectConst>() &&
-      parseConfig(doc["config"].as<JsonObjectConst>(), next, count, next_display, error);
+      parseConfig(doc["config"].as<JsonObjectConst>(), next, count, next_display, error, true, true);
   if (!valid) { maintenance_ = storage_fault_ = true; return; }
-  servos_ = next; servo_count_ = count;
-  display_ = next_display; display_brightness_ = display_.brightness;
+  saved_servos_ = next; saved_servo_count_ = count; saved_display_ = next_display;
   revision_ = doc["revision"].as<uint32_t>(); maintenance_ = doc["maintenance"].as<bool>();
   if (!loadPagesState(doc.as<JsonObjectConst>(), doc["state_version"].as<int>())) {
     maintenance_ = storage_fault_ = true;
@@ -159,7 +159,9 @@ void DeviceCore::begin() {
 }
 bool DeviceCore::stopOutputs() {
   program_running_ = program_boot_pending_ = program_waiting_ = false;
+  program_interactive_ = false;
   program_counter_.active = false;
+  clearProgramPage();
   const bool audio_stopped = releaseAudioDevice(false);
   bool display_stopped = true;
   if (display_active_ || !display_driver_ok_) {
@@ -191,10 +193,14 @@ void DeviceCore::tick(uint32_t now_ms) {
   if (!session_.empty() && static_cast<uint32_t>(now_ms - last_seen_ms_) >= kLeaseMs) {
     const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};  // Even failed cleanup cannot transfer session audio ownership.
-    if (stopped) resumeDefaultPage();
+    if (stopped) { clearSessionConfiguration(); resumeDefaultPage(); }
   }
+  if (reset_pending_) return;
   tickProgram(now_ms);
+  if (program_running_ && program_.schema_version == 2 && !renderProgramPage())
+    failProgram("Program page rendering failed");
   if (hardware_.wifiAvailable()) tickWifi(now_ms);
+  if (hardware_.clockAvailable()) tickClock(now_ms);
 }
 ServoSpec* DeviceCore::findServo(const std::string& name) {
   for (size_t i = 0; i < servo_count_; ++i) if (servos_[i].name == name) return &servos_[i];
@@ -204,8 +210,54 @@ const ServoSpec* DeviceCore::servoForPin(int pin) const {
   for (size_t i = 0; i < servo_count_; ++i) if (servos_[i].pin == pin) return &servos_[i];
   return nullptr;
 }
+const ServoSpec* DeviceCore::savedServo(const std::string& name) const {
+  for (size_t i = 0; i < saved_servo_count_; ++i)
+    if (saved_servos_[i].name == name) return &saved_servos_[i];
+  return nullptr;
+}
+std::string DeviceCore::pinOwner(int pin) const {
+  if (reservedPin(pin)) return "system";
+  if (audioPin(pin)) return pin == audio_.din ? "audio:mic_in" : "audio:output";
+  if (displayPin(display_, pin)) return "display";
+  if (const auto* servo = servoForPin(pin)) return "servo:" + servo->name;
+  if (modes_[pin] != PinMode::Unset) return "gpio";
+  return "";
+}
+void DeviceCore::clearSessionConfiguration() {
+  servos_ = {}; servo_count_ = 0; display_ = DisplaySpec{};
+  display_brightness_ = 100; clearAudioSession();
+}
+bool DeviceCore::displayConflict(const DisplaySpec& display, std::string& error) const {
+  for (int pin : displayPins(display)) {
+    if (pin < 0) continue;
+    if (modes_[pin] != PinMode::Unset || servoForPin(pin) || audioPin(pin)) {
+      error = "Display GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin); return true;
+    }
+  }
+  if (display.backlight >= 0) {
+    size_t pwm_count = 0;
+    for (auto mode : modes_) if (mode == PinMode::Pwm) ++pwm_count;
+    if (pwm_count > 3) { error = "Display backlight requires one free general PWM channel"; return true; }
+  }
+  return false;
+}
+bool DeviceCore::servoConflict(const ServoSpec& servo, std::string& error) const {
+  const auto* other = servoForPin(servo.pin);
+  if (modes_[servo.pin] != PinMode::Unset || displayPin(display_, servo.pin) || audioPin(servo.pin) ||
+      (other && other->name != servo.name)) {
+    error = "Servo GPIO " + std::to_string(servo.pin) + " is claimed by " + pinOwner(servo.pin); return true;
+  }
+  return false;
+}
+bool DeviceCore::claimSavedDisplay(std::string& error) {
+  if (display_.enabled) return true;
+  if (!saved_display_.enabled) { error = "Configure display first"; return false; }
+  if (displayConflict(saved_display_, error)) return false;
+  display_ = saved_display_; display_brightness_ = display_.brightness; return true;
+}
 bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxServos>& out,
-                            size_t& count, DisplaySpec& display, std::string& error, bool ignore_audio) const {
+                            size_t& count, DisplaySpec& display, std::string& error,
+                            bool ignore_audio, bool definitions_only) const {
   if (!onlyKeys(config, {"schema_version", "servos", "display"}) || !integer(config["schema_version"]) ||
       config["schema_version"].as<int>() != 1 || !config["servos"].is<JsonArrayConst>()) {
     error = "Expected schema_version 1 and a servos array without unknown fields"; return false;
@@ -230,7 +282,7 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
         next.min_pulse_us < 500 || next.max_pulse_us > 2500 || next.min_pulse_us >= next.max_pulse_us) {
       error = "Servo name, GPIO, angle limits or pulse calibration is invalid"; return false;
     }
-    for (size_t i = 0; i < count; ++i) if (out[i].name == next.name || out[i].pin == next.pin) {
+    for (size_t i = 0; i < count; ++i) if (out[i].name == next.name || (!definitions_only && out[i].pin == next.pin)) {
       error = "Servo names and pins must be unique"; return false;
     }
     out[count++] = next;
@@ -260,10 +312,11 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
       if (i == pins.size() - 1 && pins[i] == -1) continue;
       if (!validPin(pins[i]) || reservedPin(pins[i])) { error = "Display GPIO is invalid or reserved"; return false; }
       for (size_t j = 0; j < i; ++j) if (pins[i] == pins[j]) { error = "Display GPIOs must be unique"; return false; }
-      for (size_t j = 0; j < count; ++j) if (pins[i] == out[j].pin) { error = "Display GPIO conflicts with servo"; return false; }
+      if (!definitions_only) for (size_t j = 0; j < count; ++j)
+        if (pins[i] == out[j].pin) { error = "Display GPIO conflicts with servo"; return false; }
     }
   }
-  if (!ignore_audio && audio_.enabled) {
+  if (!ignore_audio && !definitions_only && audio_.enabled) {
     for (size_t i = 0; i < count; ++i) if (audioPin(out[i].pin)) {
       error = "Servo GPIO conflicts with this session's I2S audio"; return false;
     }
@@ -273,7 +326,79 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
   }
   return true;
 }
+void DeviceCore::dispatchPeripheralConfigure(const std::string& op, JsonObjectConst args, JsonDocument& response) {
+  auto data = response["data"].as<JsonObject>();
+  const bool screen = op == "display.configure";
+  const bool remove = op == "display.unconfigure";
+  if ((!args["persist"].isUnbound() && !args["persist"].is<bool>()) ||
+      (remove && !onlyKeys(args, {"persist"})) ||
+      (screen && !onlyKeys(args, {"panel", "sck", "mosi", "cs", "dc", "rst", "backlight", "rotation", "invert", "brightness", "persist"})) ||
+      (!screen && !remove && !onlyKeys(args, {"name", "pin", "min_angle", "max_angle", "min_pulse_us", "max_pulse_us", "persist"})))
+    return fail(response, "CONFIG_INVALID", "Unknown configuration fields or invalid persist flag");
+  const bool persist = args["persist"].isUnbound() ? remove : args["persist"].as<bool>();
+  if (persist && revision_ == std::numeric_limits<uint32_t>::max())
+    return fail(response, "CONFIG_INVALID", "Configuration revision exhausted");
+  std::array<ServoSpec, kMaxServos> one_servo{}; size_t one_count = 0;
+  DisplaySpec one_display; std::string error;
+  if (!remove) {
+    JsonDocument single;
+    single["schema_version"] = 1;
+    auto list = single["servos"].to<JsonArray>();
+    JsonObject definition = screen ? single["display"].to<JsonObject>() : list.add<JsonObject>();
+    definition.set(args); definition.remove("persist");
+    if (!parseConfig(single.as<JsonObjectConst>(), one_servo, one_count, one_display, error, true, true))
+      return fail(response, "CONFIG_INVALID", error.c_str());
+    if (screen ? displayConflict(one_display, error) : servoConflict(one_servo[0], error))
+      return fail(response, "RESOURCE_CONFLICT", error.c_str());
+  }
+  size_t runtime_index = servo_count_, saved_index = saved_servo_count_;
+  if (!screen && !remove) {
+    for (size_t i = 0; i < servo_count_; ++i) if (servos_[i].name == one_servo[0].name) runtime_index = i;
+    for (size_t i = 0; i < saved_servo_count_; ++i) if (saved_servos_[i].name == one_servo[0].name) saved_index = i;
+    if (runtime_index == servo_count_ && servo_count_ == kMaxServos)
+      return fail(response, "RESOURCE_CONFLICT", "At most four servos can be claimed");
+    if (persist && saved_index == saved_servo_count_ && saved_servo_count_ == kMaxServos)
+      return fail(response, "CONFIG_INVALID", "At most four saved servo definitions are supported");
+  }
+  // Complete validation precedes cleanup and persistence; another GPIO must
+  // never disappear merely because a component was configured afterward.
+  if (screen || remove) {
+    if (display_active_ || !display_driver_ok_) {
+      display_driver_ok_ = hardware_.releaseDisplay();
+      if (!display_driver_ok_) return fail(response, "HARDWARE_ERROR", "Old display cleanup failed; ownership retained");
+    }
+    display_active_ = false; standalone_active_ = false;
+    shown_page_.clear(); page_text_overrides_.clear();
+  } else if (runtime_index < servo_count_ && servos_[runtime_index].active) {
+    hardware_.releasePin(servos_[runtime_index].pin); servos_[runtime_index].active = false;
+  }
+  if (persist) {
+    auto next_servos = saved_servos_; size_t next_count = saved_servo_count_;
+    DisplaySpec next_display = saved_display_;
+    if (screen || remove) next_display = remove ? DisplaySpec{} : one_display;
+    else { next_servos[saved_index] = one_servo[0]; if (saved_index == next_count) ++next_count; }
+    PageSettings next_pages = page_settings_;
+    if (next_pages.startup_enabled && !pageFitsDisplay(page_project_, next_display)) next_pages.startup_enabled = false;
+    if (!hardware_.saveState(stateBlob(maintenance_, revision_ + 1, next_servos, next_count, next_display, &next_pages))) {
+      storage_fault_ = true;
+      return fail(response, "STORAGE_ERROR", "Configuration was not saved; previous definitions and ownership retained");
+    }
+    saved_servos_ = next_servos; saved_servo_count_ = next_count; saved_display_ = next_display;
+    page_settings_ = next_pages; ++revision_; storage_fault_ = false;
+  }
+  if (screen || remove) {
+    display_ = remove ? DisplaySpec{} : one_display;
+    display_brightness_ = display_.enabled ? display_.brightness : 100;
+  } else {
+    servos_[runtime_index] = one_servo[0]; if (runtime_index == servo_count_) ++servo_count_;
+  }
+  data["revision"] = revision_; writeConfig(data["config"].to<JsonObject>());
+  data["persisted"] = persist;
+}
 void DeviceCore::writeConfig(JsonObject target) const { encodeConfig(target, servos_, servo_count_, display_); }
+void DeviceCore::writeSavedConfig(JsonObject target) const {
+  encodeConfig(target, saved_servos_, saved_servo_count_, saved_display_);
+}
 std::string DeviceCore::stateBlob(bool maintenance, uint32_t revision,
     const std::array<ServoSpec, kMaxServos>& servos, size_t count, const DisplaySpec& display,
     const PageSettings* pages) const {
@@ -281,12 +406,7 @@ std::string DeviceCore::stateBlob(bool maintenance, uint32_t revision,
   const PageSettings& saved = pages ? *pages : page_settings_;
   state["state_version"] = saved.slot >= 0 ? 2 : 1;
   state["revision"] = revision; state["maintenance"] = maintenance;
-  // A failed stop keeps the program's temporary mapping alive for cleanup.
-  // Maintenance persistence must still save the original live configuration.
-  encodeConfig(state["config"].to<JsonObject>(),
-      program_context_active_ ? program_previous_servos_ : servos,
-      program_context_active_ ? program_previous_servo_count_ : count,
-      program_context_active_ ? program_previous_display_ : display);
+  encodeConfig(state["config"].to<JsonObject>(), servos, count, display);
   if (saved.slot >= 0) {
     auto page = state["pages"].to<JsonObject>();
     page["slot"] = saved.slot; page["crc32"] = saved.crc32;
@@ -319,7 +439,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const auto args = request["args"].as<JsonObjectConst>();
   auto data = response["data"].to<JsonObject>();
   if (op == "device.info") {
-    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.8.0";
+    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.11.0";
     data["protocol_version"] = 1; data["target"] = "esp32s3";
     data["board_profile"] = std::string("s3-n16r8-rgb") + std::to_string(kBuiltinRgbPin) + "-v1";
     data["boot_id"] = hardware_.bootId();
@@ -327,6 +447,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     for (const auto* name : {"gpio", "adc", "pwm", "servo", "configurable_servo_pins"}) caps[name] = true;
     caps["builtin_led"] = true;
     caps["display"] = true; caps["configurable_display_pins"] = true;
+    caps["session_pin_claims"] = true;
     caps["display_bitmap"] = true;
     caps["pages"] = true; caps["page_images"] = true; caps["page_startup"] = true;
     caps["audio_in"] = kAudioTransportSupported; caps["audio_out"] = kAudioTransportSupported;
@@ -337,6 +458,12 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["pin_pagination"] = true;
     caps["standalone_program"] = true;
     caps["standalone_counter"] = true;
+    caps["standalone_page_program"] = true;
+    caps["standalone_interactive_program"] = true;
+    caps["program_clock"] = true;
+    caps["network_clock"] = hardware_.clockAvailable();
+    caps["restore_defaults"] = hardware_.userDataResetAvailable();
+    caps["recovery_boot"] = hardware_.recoveryBootAvailable();
     caps["wifi_provisioning"] = hardware_.wifiAvailable();
     auto panels = data["display_panels"].to<JsonArray>();
     for (const auto* panel : {"st7789_240x320", "st7789_240x240", "st7735s_128x160"}) panels.add(panel);
@@ -347,6 +474,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     auto limits = data["limits"].to<JsonObject>();
     limits["line_bytes"] = kMaxLine; limits["servos"] = kMaxServos;
     limits["program_bytes"] = kMaxProgramBytes; limits["program_steps"] = 64;
+    limits["program_pages"] = 8; limits["program_variables"] = 8;
     limits["pwm_channels"] = display_.enabled && display_.backlight >= 0 ? 3 : 4;
     limits["display_text_bytes"] = 192;
     limits["display_bitmap_pixels"] = 384;
@@ -356,6 +484,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     limits["pwm_frequency_hz"] = 1000; limits["lease_ms"] = kLeaseMs; return;
   }
   if (op == "device.status") {
+    data["reset_pending"] = reset_pending_;
     data["session_active"] = !session_.empty(); data["maintenance"] = maintenance_;
     data["storage_fault"] = storage_fault_; data["config_revision"] = revision_;
     writeAudioInfo(data["audio"].to<JsonObject>());
@@ -413,21 +542,22 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
         item["analog_input"] = pin >= 1 && pin <= 20;
         item["analog_output"] = false; item["pwm_output"] = true;
       }
-      const auto* servo = servoForPin(pin);
-      if (reserved) item["owner"] = "system";
-      else if (audioPin(pin)) item["owner"] = pin == audio_.din ? "audio:mic_in" : "audio:output";
-      else if (displayPin(display_, pin)) item["owner"] = "display";
-      else if (servo) item["owner"] = std::string("servo:") + servo->name;
-      else if (modes_[pin] != PinMode::Unset) item["owner"] = "gpio";
-      else item["owner"] = "";
+      item["owner"] = pinOwner(pin);
     }
     return;
   }
-  if (op == "config.get") { data["revision"] = revision_; writeConfig(data["config"].to<JsonObject>()); return; }
+  if (op == "config.get") {
+    data["revision"] = revision_; writeSavedConfig(data["config"].to<JsonObject>());
+    writeConfig(data["session_config"].to<JsonObject>()); return;
+  }
   if (op == "wifi.status") return dispatchWifi(op, args, response, now_ms);
+  if (op == "clock.status") return dispatchClock(op, args, response);
   if (op == "pages.info") return writePagesInfo(data);
   if (op == "audio.info") return writeAudioInfo(data);
   if (op == "program.info") return writeProgramInfo(data);
+  if (reset_pending_ && op != "session.open" && op != "session.close" &&
+      op != "session.heartbeat" && op != "device.restore_defaults")
+    return fail(response, "DEVICE_RESTART_PENDING", "Reset is pending; query status or retry restore, then reconnect after restart");
   const auto sessionValue = request["session_id"];
   if (!text(sessionValue, 40)) {
     return fail(response, "SESSION_REQUIRED", "A session_id of 1 to 40 bytes is required");
@@ -435,19 +565,24 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const std::string session = sessionValue.as<std::string>();
   if (op == "session.open") {
     if (!session_.empty() && session_ != session) return fail(response, "DEVICE_BUSY", "Another session owns the device");
-    if (session_.empty() && (standalone_active_ || program_running_ || program_boot_pending_ || program_context_active_) && !stopOutputs())
-      return fail(response, "HARDWARE_ERROR", "Default page cleanup failed before taking control");
+    if (session_.empty()) {
+      if (!stopOutputs()) return fail(response, "HARDWARE_ERROR", "Output cleanup failed before taking control");
+      clearSessionConfiguration();
+    }
     session_ = session; last_seen_ms_ = now_ms;
     data["session_id"] = session_; data["lease_ms"] = kLeaseMs; return;
   }
   if (session_.empty() || session != session_) return fail(response, "SESSION_REQUIRED", "Session is missing, expired or not the owner");
   if (!internal_program_action_) last_seen_ms_ = now_ms;
   if (op == "session.heartbeat") { data["lease_ms"] = kLeaseMs; return; }
+  if (op == "device.restore_defaults") return dispatchRestore(args, response);
+  if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
   if (op == "session.close") {
     const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};
     if (!stopped) return fail(response, "HARDWARE_ERROR", "Session closed; output cleanup failed, check device.status");
+    clearSessionConfiguration();
     if (!resumeDefaultPage()) return fail(response, "HARDWARE_ERROR", "Session closed; default page failed to resume");
     data["closed"] = true; return;
   }
@@ -457,7 +592,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   }
   if (op == "maintenance.enter") {
     const bool stopped = stopOutputs(); maintenance_ = true;
-    if (!hardware_.saveState(stateBlob(true, revision_, servos_, servo_count_, display_))) {
+    if (!hardware_.saveState(stateBlob(true, revision_, saved_servos_, saved_servo_count_, saved_display_))) {
       storage_fault_ = true;
       return fail(response, "STORAGE_ERROR", "Maintenance flag was not saved; do not rewire yet");
     }
@@ -485,19 +620,28 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
       return fail(response, "STORAGE_ERROR", "Configuration was not saved; previous mapping is retained");
     }
     servos_ = next; servo_count_ = count; display_ = next_display; display_brightness_ = display_.brightness;
+    saved_servos_ = next; saved_servo_count_ = count; saved_display_ = next_display;
     page_settings_ = next_pages;
     revision_ = revision; storage_fault_ = false;
     data["revision"] = revision_; writeConfig(data["config"].to<JsonObject>()); return;
   }
   if (op == "maintenance.exit") {
     if (storage_fault_) return fail(response, "STORAGE_ERROR", "Repair and save configuration before leaving maintenance");
-    if (!hardware_.saveState(stateBlob(false, revision_, servos_, servo_count_, display_)))
+    if (!hardware_.saveState(stateBlob(false, revision_, saved_servos_, saved_servo_count_, saved_display_)))
       return fail(response, "STORAGE_ERROR", "Maintenance flag could not be cleared");
     maintenance_ = false; data["maintenance"] = false; return;
   }
   if (op.compare(0, 8, "program.") == 0) return dispatchProgram(op, args, response, now_ms);
-  if (program_context_active_ && !internal_program_action_)
-    return fail(response, "RESOURCE_CONFLICT", "Saved program owns outputs; call program.stop before live operations");
+  if (program_context_active_ && !internal_program_action_) {
+    const bool shared_audio = program_running_ && program_interactive_ && !maintenance_ && !storage_fault_ &&
+      (op == "audio.begin" || op == "audio.record.begin" || op == "audio.read" || op == "audio.record.end" ||
+       op == "audio.play.begin" || op == "audio.write" || op == "audio.play.end" ||
+       op == "audio.stop" || op == "audio.release");
+    if (!shared_audio)
+      return fail(response, "RESOURCE_CONFLICT", "Saved program owns outputs; call program.stop before live operations");
+  }
+  if (op == "display.configure" || op == "servo.configure" || op == "display.unconfigure")
+    return dispatchPeripheralConfigure(op, args, response);
   if (op.compare(0, 6, "pages.") == 0) return dispatchPages(op, args, response);
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
@@ -520,12 +664,20 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "servo.move" || op == "servo.release") {
     if (!args["device"].is<const char*>()) return fail(response, "INVALID_ARGUMENT", "device must be a servo name");
     auto* servo = findServo(args["device"].as<std::string>());
-    if (!servo) return fail(response, "DEVICE_NOT_FOUND", "Configure the servo first");
+    const auto* definition = servo ? servo : (program_context_active_ ? nullptr : savedServo(args["device"].as<std::string>()));
+    if (!definition) return fail(response, "DEVICE_NOT_FOUND", "Configure the servo first");
+    if (op == "servo.release" && !servo) { data["released"] = true; return; }
     if (op == "servo.release") { hardware_.releasePin(servo->pin); servo->active = false; data["released"] = true; return; }
     if (!integer(args["angle"])) return fail(response, "INVALID_ARGUMENT", "angle must be an integer");
     const int angle = args["angle"].as<int>();
-    if (angle < servo->min_angle || angle > servo->max_angle)
+    if (angle < definition->min_angle || angle > definition->max_angle)
       return fail(response, "ANGLE_OUT_OF_RANGE", "Angle is outside calibrated limits");
+    if (!servo) {
+      std::string error;
+      if (servo_count_ == kMaxServos || servoConflict(*definition, error))
+        return fail(response, "RESOURCE_CONFLICT", error.empty() ? "At most four servos can be claimed" : error.c_str());
+      servos_[servo_count_] = *definition; servo = &servos_[servo_count_++];
+    }
     const int pulse = servo->min_pulse_us + ((servo->max_pulse_us - servo->min_pulse_us) * angle + 90) / 180;
     if (!hardware_.writeServo(servo->pin, pulse)) {
       hardware_.releasePin(servo->pin); servo->active = false;
@@ -541,9 +693,10 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const int pin = args["pin"].as<int>();
   if (!validPin(pin)) return fail(response, "PIN_INVALID", "GPIO does not exist on ESP32-S3");
   if (reservedPin(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
-  if (servoForPin(pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is assigned to a configured servo");
-  if (displayPin(display_, pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is assigned to display");
-  if (audioPin(pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is assigned to I2S audio");
+  if (servoForPin(pin) || displayPin(display_, pin) || audioPin(pin)) {
+    const auto message = "GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin);
+    return fail(response, "RESOURCE_CONFLICT", message.c_str());
+  }
   if (op == "gpio.setup") {
     if (!args["mode"].is<const char*>()) return fail(response, "INVALID_ARGUMENT", "mode is required");
     const std::string mode = args["mode"].as<std::string>(); PinMode next = PinMode::Unset;
@@ -609,6 +762,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
 void DeviceCore::dispatchDisplay(const std::string& op, JsonObjectConst args, JsonDocument& response) {
   auto data = response["data"].as<JsonObject>();
   const auto commanded = [&]() { data["state"] = "commanded"; data["physical_verified"] = false; };
+  if (op == "display.begin" && !onlyKeys(args, {}))
+    return fail(response, "INVALID_ARGUMENT", "display.begin takes no arguments");
   if (op == "display.release") {
     if (!onlyKeys(args, {})) return fail(response, "INVALID_ARGUMENT", "display.release takes no arguments");
     bool released = true;
@@ -617,7 +772,12 @@ void DeviceCore::dispatchDisplay(const std::string& op, JsonObjectConst args, Js
     if (!released) return fail(response, "HARDWARE_ERROR", "Display cleanup failed");
     display_active_ = false; data["released"] = true; return;
   }
-  if (!display_.enabled) return fail(response, "DEVICE_NOT_FOUND", "Configure display in maintenance first");
+  if (!display_.enabled) {
+    if (op != "display.begin" || program_context_active_ || !saved_display_.enabled)
+      return fail(response, "DEVICE_NOT_FOUND", "Configure display first");
+    std::string error;
+    if (!claimSavedDisplay(error)) return fail(response, "RESOURCE_CONFLICT", error.c_str());
+  }
   if (op == "display.begin") {
     if (!onlyKeys(args, {})) return fail(response, "INVALID_ARGUMENT", "display.begin takes no arguments");
     if (display_active_ || !display_driver_ok_) {

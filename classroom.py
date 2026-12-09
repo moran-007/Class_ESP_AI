@@ -1,11 +1,6 @@
-"""示例共用的连接与源码定位；导入本文件不会打开串口。"""
+"""共享配置示例的连接辅助；导入本文件不会打开串口。"""
 
 from contextlib import contextmanager
-from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "sdk" / "python" / "src"))
-
 from ai_robot import Robot, RobotError, RequestTimeout, ProtocolError, DeviceError
 from project_config import load_config
 
@@ -46,7 +41,7 @@ def connect(port=None):
             hint = "请确认已安装 ai-maker-s3 教学固件；旧 AI 固件和常亮白灯诊断固件不能运行这些示例。关闭串口监视器后重新运行。"
         elif isinstance(error, DeviceError):
             hint = {
-                "RESOURCE_CONFLICT": "该引脚或通道已被占用。先用 01 查看配置；确认后可用 08 清除全部舵机映射。",
+                "RESOURCE_CONFLICT": "该引脚或通道已被其他组件使用。请核对本程序的set/setup和PIN；用01查看owner后调整引脚或释放对应组件。",
                 "PIN_RESERVED": "该引脚由系统占用，请根据 01 的引脚表更换 PIN。",
                 "PIN_CAPABILITY_MISMATCH": "引脚能力与当前操作不匹配，请查看 01 的引脚表及 setup 模式。",
                 "MAINTENANCE_REQUIRED": "设备处于维护状态。确认接线后显式退出维护；07 或 08 会按各自用途退出维护。",
@@ -59,7 +54,7 @@ def connect(port=None):
 
 @contextmanager
 def connect_screen(port=None, **display):
-    """运行表示已完成接线；保存屏幕映射、退出维护并初始化显示。"""
+    """运行表示已完成接线；显式配置屏幕、必要时退出维护并初始化。"""
     mapping = display if display else _settings()['display']
     with connect(port) as robot:
         robot.display.set(**mapping)

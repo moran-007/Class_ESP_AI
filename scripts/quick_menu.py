@@ -16,7 +16,7 @@ LABELS = (
 FILES = (
     "01_device_info.py", "02_rgb.py", "03_gpio.py", "04_button.py", "05_adc.py",
     "06_pwm.py", "07_servo.py", "08_clear_servos.py", "screen_colors.py",
-    "screen_text.py", "screen_backlight.py",
+    "../guide/08_screen.py", "screen_backlight.py",
     "pages_upload.py", "pages_show.py", "pages_startup.py", "pages_startup_off.py", "turtle_demo.py",
 )
 

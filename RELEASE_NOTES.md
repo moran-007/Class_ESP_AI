@@ -1,3 +1,26 @@
+# 主教学固件0.11.0 / Python SDK0.12.0
+
+本版让每个独立控制程序只申请自己使用的教学外设引脚。未调用的历史接线定义不预占普通GPIO；set/configure先检查冲突并指出GPIO和占用者，失败保留原输出。系统、板载和通信保留脚继续受保护。
+
+下载：[国内下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)。新增SDK0.12.0目录，保留此前0.11.0下载。SDK和固件版本分别编号。
+
+| 文件 | 用途 |
+|---|---|
+| ai_maker_robot-0.12.0-py3-none-any.whl | Python3.11+，导入ai_robot |
+| ai-maker-sdk-0.12.0.zip | SDK、pyserial基础离线依赖、安全示例及文档；Pillow按平台另装 |
+| ai-maker-s3-0.11.0-native-usb-rgb48.bin | 已核对为教学布局且从factory启动的板，只更新0x10000应用 |
+| ai-maker-s3-0.11.0-native-usb-rgb48.zip | 应用、bootloader、分区表、地址和安装限制；首次安装先核对匹配板型 |
+| Class_ESP_AI-teaching-0.11.0-sdk-0.12.0-source.zip | 本公开分支的源码、测试与文档，不含现场私密实验 |
+| manifest.json / SHA256SUMS.txt | 版本、适用条件、资产大小与SHA256 |
+
+硬件目标为ESP32-S3 N16R8、16MiB Flash、8MiB OPI PSRAM、原生USB、板载RGB GPIO48。应用1,363,136字节，小于教学3MiB factory槽。已有板不覆盖分区表、还原区或NVS；不能将空白板参考布局直接套用其他板。SDK安装不自动刷固件。
+
+主机C++核心/驱动、SDK、配置及编辑器检查通过。COM4应用写入摘要、引脚冲突和释放、屏幕四向尺寸、RGB/音频命令、麦克风采样及原固化流程恢复已获板端回执；画面、灯色与听感仍待独立人工反馈，physical_verified=false保持原义。舵机/电调动作未在本轮测试。
+
+保存过跨外设重叠定义后，降级旧固件前需整理为整组互斥配置或恢复匹配数据；详见[安装兼容](docs/固件安装与版本兼容.md)。本版源代码在独立分支，不合并main，不发布PyPI或改写历史版本。
+
+## 历史发布说明
+
 # Class_ESP_AI v0.8.3 教学预发布
 
 本版包含 **Python SDK 0.8.3** 和 **ESP32-S3 教学固件 0.8.0**，使用 USB 协议 v1。适合使用电脑 Python 做 GPIO、舵机、屏幕、音频及 Wi-Fi 配网实验。

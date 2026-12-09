@@ -1,10 +1,12 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
+当前主教学版本为 **SDK0.12.0 / 教学固件0.11.0**。新能力 `session_pin_claims=true`按当前程序声明引脚，旧接线定义不预占；原子配置、兼容保存、错误及生命周期见第1、4、5、9节和[开发指南](开发指南.md#每个程序只申请自己使用的引脚)。本轮软件/目标编译、实板回执及实物效果分别见[验证记录](verification.md)，本版由[国内下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)分发，历史下载保留。以下0.11.0/0.10.1等段落为历史增量说明。
+
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。
 
-最新本地修订为SDK0.10.1 / 教学固件0.9.1，新增 `Robot.restore_defaults(keep_wifi=False, boot_original=False)`。默认清课程数据和Wi-Fi、安排重启当前固件；成功返回四个布尔字段并本地关闭连接。`keep_wifi=True`保留网络；`boot_original=True`需要预装并验证原教学还原镜像。调用、参数、异常、重启后连接及回工作固件步骤见[开发指南](开发指南.md#restore-defaults)和[本地恢复](教学固件本地恢复.md)。
+历史SDK0.10.1 / 教学固件0.9.1新增 `Robot.restore_defaults(keep_wifi=False, boot_original=False)`。默认清课程数据和Wi-Fi、安排重启当前固件；成功返回四个布尔字段并本地关闭连接。`keep_wifi=True`保留网络；`boot_original=True`需要预装并验证原教学还原镜像。调用、参数、异常、重启后连接及回工作固件步骤见[开发指南](开发指南.md#restore-defaults)和[本地恢复](教学固件本地恢复.md)。
 
-当前本地开发固件 0.9.0、源码 SDK 0.10.0，导入名 `ai_robot`，USB 协议 v1。公开 SDK 仍可下载旧版 [0.9.0](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0)。新固化页面需要 `standalone_page_program=true`；完整示例见 [开发指南](开发指南.md#program-pages)，本地安装与回退见 [教学固件恢复](教学固件本地恢复.md)。
+历史固件0.9.0 / SDK0.10.0引入固化页面；导入名仍为 `ai_robot`、USB协议仍v1。公开旧版[0.9.0](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0)保留。固化页面需要 `standalone_page_program=true`；完整示例见[开发指南](开发指南.md#program-pages)，本地安装与回退见[教学固件恢复](教学固件本地恢复.md)。
 
 ## 固化页面与后台变量
 
@@ -68,7 +70,7 @@ print(flow.to_dict())
 
 ## 1. 安装、连接及组合顺序
 
-Python 3.11+；Windows 完整工程只需运行 [安装Python环境.cmd](https://github.com/moran-007/Class_ESP_AI/blob/main/安装Python环境.cmd)，使用工程根目录的 `.venv`。单独分发脚本时才安装对应的 [SDK wheel](跨电脑安装与直接导入_V0.5.md)，带图片/Turtle 时用 `[drawing]` 并安装 Python 自带的 Tcl/Tk。安装后用同一个解释器即可在任意文件夹 `from ai_robot import Robot`。
+Python 3.11+；Windows 完整工程只需运行 [安装Python环境.cmd](../安装Python环境.cmd)，使用工程根目录的 `.venv`。单独分发脚本时才安装对应的 [SDK wheel](跨电脑安装与直接导入_V0.5.md)，带图片/Turtle 时用 `[drawing]` 并安装 Python 自带的 Tcl/Tk。安装后用同一个解释器即可在任意文件夹 `from ai_robot import Robot`。
 
 ```python
 from ai_robot import Robot
@@ -79,7 +81,9 @@ with Robot(port="COM5") as robot:
 
 不强制with，等价管理方式是创建Robot后用try/finally执行close。COM5改为当前电脑实际端口；AUTO只接受唯一USB候选，不扫描探测全部串口。`Robot("COM5")`不是正确缩写，因为第一个位置参数是connection。
 
-**组合顺序：audio/display/servo.set → robot.start → digital/analog/pwm.set → 动作。** 前三种set配置映射并保持维护；后三种set立即设置GPIO模式，不能放在维护状态下执行。多外设共用一个Robot，不为同一COM口各建一个连接。配置映射时会停止已有运行输出，所有set不构成跨外设原子事务。
+**SDK0.12.0 / 固件0.11.0的 `session_pin_claims=true`：每个控制会话从空外设声明开始。** `display.set/servo.set/audio.set`只申请本次使用的引脚，不因历史接线定义占脚；冲突先返回 `RESOURCE_CONFLICT`，保留原输出，单次配置不停止无关GPIO。屏幕/舵机set只写RAM，兼容configure额外保存明确目标的参数，两者都保持原维护状态。系统保留脚、ADC能力和PWM通道限制继续保留。
+
+推荐顺序仍为 **audio/display/servo.set → robot.start → digital/analog/pwm.set → 动作**；新固件也可先设置普通GPIO，再添加无冲突外设。`start()`必要时退出维护并初始化屏幕/音频，不移动舵机。旧固件没有此能力，SDK沿用先配置映射并保持维护的旧流程，所有外设set仍须放在start前。多外设共用一个Robot。完整示例：[29_session_pins.py](../examples/portable/29_session_pins.py)。
 
 ```python
 from ai_robot import Robot
@@ -142,9 +146,9 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 
 | 接口 | 参数及含义 |
 |---|---|
-| `servo.set(pin, *, name="test", min_angle=30, max_angle=150, min_pulse_us=1000, max_pulse_us=2000)` | SG90课堂短配置；同名替换、其他名保留；保存映射并保持维护，不移动 |
-| `servo.configure(name, pin, *, min_angle=30, max_angle=150, min_pulse_us=500, max_pulse_us=2500)` | 原接口；注意默认脉宽与set不同；校准须按实际型号 |
-| `servo.move(device, angle)` | 逻辑名和整数角度；角度在该项允许范围内；返回commanded，不提供位置反馈 |
+| `servo.set(pin, *, name="test", min_angle=30, max_angle=150, min_pulse_us=1000, max_pulse_us=2000)` | SG90课堂短配置；新固件声明本会话映射，只写RAM，先检查冲突、不移动、不改变维护状态；同名替换、其他当前声明保留 |
+| `servo.configure(name, pin, *, min_angle=30, max_angle=150, min_pulse_us=500, max_pulse_us=2500)` | 兼容接口；新固件声明本次映射并额外保存该名称参数，保持原维护状态；旧固件保存后保持维护；默认脉宽与set不同 |
+| `servo.move(device, angle)` | 逻辑名和整数角度；未声明但存在持久定义的名称在显式move时按需申请，先查冲突；角度在允许范围内；返回commanded，不提供位置反馈 |
 | `servo.release(device)` | 撤销该舵机PWM，保留映射，不切断电源、不保证回90° |
 | `led.color(name, brightness=16)` | red/green/blue/yellow/white/off；brightness整数0～32 |
 | `led.set(*, red=0, green=0, blue=0)` | 每通道整数0～32，按安全课堂亮度限幅；不是0～255 |
@@ -158,10 +162,10 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 
 | 接口 | 参数/行为 |
 |---|---|
-| `display.set(sck=None, mosi=None, cs=None, dc=None, rst=None, backlight=None, *, panel="st7789_240x320", rotation=1, invert=None, brightness=None, fps=None, **labels)` | 前六参数也可按位置传；别名大小写无关；保存屏幕映射并保持维护，随后start |
-| `display.configure(panel="st7789_240x320", *, sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1, rotation=1, invert=None, brightness=None)` | 原明确配置；保留舵机映射，保持维护；之后exit+begin或采用set/start流程 |
-| `display.unconfigure()` | 删除屏幕映射、保留舵机，保持维护；不是仅熄屏 |
-| `display.begin()` | 明确初始化SPI及屏幕，清黑屏；非维护且已配置 |
+| `display.set(sck=None, mosi=None, cs=None, dc=None, rst=None, backlight=None, *, panel="st7789_240x320", rotation=1, invert=None, brightness=None, fps=None, **labels)` | 前六参数也可按位置传、别名大小写无关；新固件只在本会话声明屏幕，保持原维护状态，随后start初始化 |
+| `display.configure(panel="st7789_240x320", *, sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1, rotation=1, invert=None, brightness=None)` | 兼容明确配置；新固件先查冲突、声明并保存屏幕参数，保持原维护状态，随后显式begin；旧固件保存后保持维护 |
+| `display.unconfigure()` | 新固件删除当前声明和持久屏幕定义，保留舵机，不改变维护、不停无关输出；旧固件在维护中删除 |
+| `display.begin()` | 非维护时明确初始化SPI及屏幕、清黑屏；新会话未声明时按持久定义申请，冲突先报RESOURCE_CONFLICT |
 | `display.fill(color="black")` / `clear(color="black")` | 清/填整屏；需已begin |
 | `display.text(text, x=0, y=0, color="white")` | 1～192个UTF8字节，允许换行，不接受其他控制字符 |
 | `display.rect(x, y, width, height, color="white", filled=False)` | 完整在屏内，宽高正数，filled为布尔 |
@@ -199,7 +203,7 @@ fps为1～60整数或None，只限制PC display.image的帧开始上限，不设
 
 | 接口 | 参数/返回/前提 |
 |---|---|
-| `audio.set(bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel="left", volume=20)` | 可位置/命名参数；-1禁用din/dout/sd，至少一数据方向。麦克风单独用dout=-1、sd=-1。volume0～100仅影响播放；保存会话映射并保持维护 |
+| `audio.set(bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel="left", volume=20)` | 可位置/命名参数；-1禁用din/dout/sd，至少一数据方向。麦克风单独用dout=-1、sd=-1。volume0～100仅影响播放；新固件原子声明会话映射并保持原维护状态，旧固件仍保持维护 |
 | `audio.info()` | 配置、active、driver_ok、cleanup_required、录放标志、计数、PCM元数据 |
 | `audio.begin()` | 初始化I²S时钟，默认静音，不录放；通常由start调用；返回started等状态 |
 | `audio.record(seconds=3)` | 有限正秒数≤30，按采样数取整，返回AudioClip；错误会尽力stop并保留原异常，不自动重读块 |
@@ -255,10 +259,10 @@ remote = load_audio_url("http://127.0.0.1:8000/recording.wav")
 |---|---|
 | `maintenance.enter()` | 停止输出，保存维护标记；成功确认后才断电换线 |
 | `maintenance.exit()` | 保存退出维护；不自动移动舵机或开始音频 |
-| `config.get()` | 返回revision及config：schema_version、servos、可选display；音频会话映射在audio.info里 |
-| `config.apply(config, *, expected_revision)` | 维护中按最新revision保存；拒绝未知字段、重复/系统脚/跨设备冲突；失败保留旧有效映射 |
+| `config.get()` | 返回revision及持久config：schema_version、servos、可选display；新固件另有当前session_config，音频映射在audio.info里；历史定义不代表当前占用 |
+| `config.apply(config, *, expected_revision)` | 维护中按最新revision保存并明确声明完整批量配置；拒绝未知字段、重复/系统脚/整组冲突；失败保留旧有效映射 |
 
-物理换线：enter确认 → 断电 → 换线改代码 → 上电 → 配置 → start/exit → 显式测试。删除舵机映射需要修改servos列表，不是release；多个映射应保留不相关项。新配置会停当前输出，不应在动作循环中每帧set。
+物理换线：enter确认 → 断电 → 换线改代码 → 上电 → 配置 → start/exit → 显式测试。删除持久舵机定义仍需修改servos列表，release只停止本会话信号。新固件set是先检查冲突的单设备声明，不停止无关输出；旧固件set及显式完整config.apply保留原维护流程。关闭会话释放临时声明，保存参数仍在；清理失败保留故障owner待重试。
 
 ## 10. 包内Turtle和绘图工具
 
@@ -413,7 +417,7 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 
 | 接口 | 参数、返回与作用 |
 |---|---|
-| `robot.program.begin()` | None；检查固化能力、非维护/程序未运行，快照当前屏幕和舵机config，开始新轮并作废旧隐式save快照；不改NVS |
+| `robot.program.begin()` | None；检查固化能力、非维护/程序未运行，快照当前屏幕和舵机映射；新能力下取session_config，旧固件取config；开始新轮并作废旧隐式save快照，不改NVS |
 | `robot.program.end()` | 返回独立Program，另保留独立隐式save快照；不保存、不停止屏幕预览。无begin、空录制、wait未完成、录制失败时拒绝 |
 | `robot.program.cancel()` | None；丢弃录制及隐式save快照，不撤销实际动作，不删除板端保存程序 |
 | `robot.program.save(loop=True, autostart=True)` | SDK0.6.1可省略Program，保存最近成功end快照；显式save(Program)兼容 |
@@ -445,7 +449,7 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 
 录制背景后，可用`flow = robot.program.end()`、`flow.display.counter(...)`、`robot.program.save(flow, autostart=True)`；仍无Robot.display.counter实时方法，也不把此步骤加入录制wire白名单。end返回模型与隐式save快照独立，须显式保存追加控件后的flow。
 
-停止/关闭会话规则与原Program相同；clear清程序，disable保留模型但关闭自启，start按start值重新试跑。还原旧流程必须先有download模型和loop/enabled备份，不改原live配置或降级固件。实际本机入口见 [tests/counter](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/counter/README.md)，完整示例见 [portable16](../examples/portable/16_counter.py)，参数及验证边界见 [计数指南](数字累加计数器_V0.7.md)。计数控件不代表通用变量绑定或命名页面离线调度。
+停止/关闭会话规则与原Program相同；clear清程序，disable保留模型但关闭自启，start按start值重新试跑。还原旧流程必须先有download模型和loop/enabled备份，不改原live配置或降级固件。实际本机入口见 [tests/counter](../tests/counter/README.md)，完整示例见 [portable16](../examples/portable/16_counter.py)，参数及验证边界见 [计数指南](数字累加计数器_V0.7.md)。计数控件不代表通用变量绑定或命名页面离线调度。
 
 ## 17. robot.wifi：USB 配网
 
@@ -495,6 +499,6 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 
 一轮录音尚未结束时重复开始会得到 `recording_busy`，没有进行中的录音便调用结束会得到 `recording_inactive`。`start_recording(play=False)` 后改用 `finish_recording(play=True)`，会重新校验输出能力和功放配置。纯麦克风用 `audio.set(..., dout=-1, sd=-1)`，开始和结束均传 `play=False`。关闭 Robot 会停止未提交录音；按 Ctrl+C 退出时释放板端会话。已经提交的任务可能继续运行，已播放音频不能撤回。
 
-`talk()` 和录音控制使用普通 USB 会话及 `audio.set(...)`、`robot.start()` 已启动的音频硬件。完整按钮播报见 [单文件 AI 测试](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/ai/ai_test.py)。可复制到其他电脑的范例：[21_ai_dialogue.py](../examples/portable/21_ai_dialogue.py)、[23_ai_jobs.py](../examples/portable/23_ai_jobs.py)、[24_ai_record_control.py](../examples/portable/24_ai_record_control.py)。协议见 [voice-gateway-v1](../protocols/voice-gateway-v1.md)。
+`talk()` 和录音控制使用普通 USB 会话及 `audio.set(...)`、`robot.start()` 已启动的音频硬件。完整按钮播报见 [单文件 AI 测试](../tests/ai/ai_test.py)。可复制到其他电脑的范例：[21_ai_dialogue.py](../examples/portable/21_ai_dialogue.py)、[23_ai_jobs.py](../examples/portable/23_ai_jobs.py)、[24_ai_record_control.py](../examples/portable/24_ai_record_control.py)。协议见 [voice-gateway-v1](../protocols/voice-gateway-v1.md)。
 
 实现状态：任务控制、回调扩展、本地取消、纯麦克风和逐段播放由 SDK 0.9.1 实现，沿用原网关和固件，不要求升级教学固件。自动化检查是否通过以 [验证记录](verification.md) 为准；真实录音、出声和取消时的实物表现仍待本轮接线确认。

@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import sys
+import tempfile
 from types import ModuleType
 import unittest
 from unittest.mock import patch
@@ -41,33 +43,37 @@ class GuideTests(unittest.TestCase):
         if importlib.util.find_spec('PIL') is None:
             expected.pop('11_image.py')  # Optional drawing dependency has separate SDK tests.
         helper=ModuleType('_board')
-        for key in ('connect','connect_screen'):setattr(helper,key,getattr(classroom,key))
-        helper.PINS=pins;helper.SERVO=servo
+        helper.PORT = 'TEST-SHARED'
+        helper.PINS = pins
+        helper.SERVO = servo
+        helper.SCREEN = screen
         original_wait=Robot.wait
         for filename, operation in expected.items():
             with self.subTest(filename=filename):
                 wire=RecordingTransport(os.environ['AI_MAKER_NATIVE'])
                 self.addCleanup(wire.close)
-                with patch.dict(sys.modules,{'_board':helper}),patch.dict(classroom.SCREEN,screen,clear=True), \
-                        patch('ai_robot.client.SerialTransport',return_value=wire), \
+                with patch.dict(sys.modules, {'_board': helper}), \
+                        patch('ai_robot.client.SerialTransport', return_value=wire) as serial, \
                         patch.object(Robot,'wait',lambda robot,seconds:original_wait(robot,min(seconds,.001))), \
                         redirect_stdout(io.StringIO()):
                     runpy.run_path(str(ROOT/'tests/guide_shared'/filename),run_name='__main__')
                 requests=wire.requests;operations=[x['op'] for x in requests]
+                self.assertEqual(serial.call_args.args[0], 'TEST-SHARED')
                 self.assertIn(operation,operations)
-                self.assertEqual(operations[-1],'session.close')
+                if filename == '01_info.py':
+                    self.assertNotIn('session.open', operations)
+                    self.assertTrue(wire._closed)
+                else:
+                    self.assertEqual(operations[-1], 'session.close')
                 if filename=='03_led.py':self.assertEqual({x['args']['pin'] for x in requests if x['op']=='gpio.write'},{13})
                 if filename=='04_button_led.py':self.assertEqual({x['args']['pin'] for x in requests if x['op']=='gpio.read'},{18})
                 if filename=='05_adc.py':self.assertEqual({x['args']['pin'] for x in requests if x['op']=='adc.read'},{2})
                 if filename=='06_pwm.py':self.assertEqual({x['args']['pin'] for x in requests if x['op']=='pwm.write'},{17})
                 if filename=='07_servo.py':
-                    item=next(x['args']['config']['servos'][0] for x in requests if x['op']=='config.apply')
+                    item=next(x['args'] for x in requests if x['op']=='servo.configure')
                     self.assertEqual(item['pin'],21)
 
     def test_inline_lessons_run_without_the_optional_settings_file(self):
-        helper=ModuleType('_board')
-        helper.connect=classroom.connect;helper.connect_screen=classroom.connect_screen
-        helper.Robot=Robot
         expected={'01_info.py':'pins.list','02_rgb.py':'led.set','03_led.py':'gpio.write',
             '04_button_led.py':'gpio.read','05_adc.py':'adc.read','06_pwm.py':'pwm.write',
             '07_servo.py':'servo.move','08_screen.py':'display.text','09_pages.py':'pages.upload.commit',
@@ -75,22 +81,30 @@ class GuideTests(unittest.TestCase):
         if importlib.util.find_spec('PIL') is not None:
             expected['11_image.py']='display.bitmap';expected['13_display_fps.py']='display.bitmap'
         original_wait=Robot.wait
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
         for filename,operation in expected.items():
             with self.subTest(filename=filename):
+                script = Path(directory.name) / filename
+                shutil.copyfile(ROOT / 'tests/guide' / filename, script)
                 wire=RecordingTransport(os.environ['AI_MAKER_NATIVE']);self.addCleanup(wire.close)
-                with patch.dict(sys.modules,{'_board':helper}), \
+                with patch.dict(sys.modules, {'_board': None, '_turtle': None}), \
                         patch('classroom._config',None), \
                         patch('classroom.load_config',side_effect=AssertionError('inline mode must not load JSON')), \
                         patch('ai_robot.client.SerialTransport',return_value=wire) as serial, \
                         patch.object(Robot,'wait',lambda robot,seconds:original_wait(robot,min(seconds,.001))), \
                         redirect_stdout(io.StringIO()):
-                    runpy.run_path(str(ROOT/'tests/guide'/filename),run_name='__main__')
-                self.assertEqual(serial.call_args.args[0],'COM5')
+                    runpy.run_path(str(script), run_name='__main__')
+                self.assertEqual(serial.call_args.args[0], 'AUTO')
                 self.assertIn(operation,[x['op'] for x in wire.requests])
-                self.assertEqual(wire.requests[-1]['op'],'session.close')
+                if filename == '01_info.py':
+                    self.assertNotIn('session.open', [x['op'] for x in wire.requests])
+                    self.assertTrue(wire._closed)
+                else:
+                    self.assertEqual(wire.requests[-1]['op'], 'session.close')
                 if filename=='03_led.py':self.assertEqual({x['args']['pin'] for x in wire.requests if x['op']=='gpio.write'},{12})
                 if filename=='08_screen.py':
-                    mapping=next(x['args']['config']['display'] for x in wire.requests if x['op']=='config.apply')
+                    mapping=next(x['args'] for x in wire.requests if x['op']=='display.configure')
                     self.assertEqual([mapping[k] for k in ('sck','mosi','cs','dc','rst','backlight')],[4,5,15,7,6,16])
 
 

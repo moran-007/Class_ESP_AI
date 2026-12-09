@@ -1,7 +1,8 @@
 """屏幕+SG90+按钮+板载RGB。先完成供电/共地/接线，舵机立即发90°。"""
-from _board import Robot
+from ai_robot import Robot
 
-robot = Robot(port="COM5")  # 不强制with；finally负责关闭连接。
+PORT = "AUTO"
+robot = Robot(port=PORT)  # finally 负责关闭连接。
 try:
     robot.display.set(panel="st7735s_128x160", SCL=4, SDA=5,
                       CS=15, DC=7, RES=6, BLK=16)

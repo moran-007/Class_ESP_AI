@@ -43,5 +43,6 @@ void loop() {
       } else incoming.push_back(next);
     }
   }
+  hardware.serviceRestart();
   delay(1);
 }

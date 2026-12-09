@@ -1,6 +1,6 @@
 # 本地 USB 协议 v1
 
-固件家族 `ai-maker-s3`，当前源码版本 `0.9.0`，协议仍为 v1。基础能力保持兼容；屏幕、页面、音频、固化和配网分别通过 `device.info.capabilities` 查询。Arduino-ESP32 3.3.12；默认原生 USB CDC，可显式构建 USB 转 UART 115200 版本。参见 [屏幕](display-v1.md)、[页面](pages-v1.md)、[音频](audio-v1.md)、[固化](program-v1.md)、[固化页面与变量](program-pages-v2.md) 和 [Wi-Fi 配网](wifi-v1.md)。
+固件家族 `ai-maker-s3`，当前源码版本 `0.11.0`，协议仍为v1，配套SDK0.12.0。新增 `session_pin_claims=true`：每个控制会话只声明实际使用的外设；历史NVS接线不占新程序的GPIO。基础接口保留；屏幕、页面、音频、固化和配网按 `device.info.capabilities`查询。Arduino-ESP32 3.3.12；默认原生USB CDC，可显式构建USB转UART115200版本。参见[屏幕](display-v1.md)、[页面](pages-v1.md)、[音频](audio-v1.md)、[固化](program-v1.md)、[固化页面与变量](program-pages-v2.md)和[Wi-Fi配网](wifi-v1.md)。
 
 V0.4新增能力 `pages/page_images/page_startup/display_bitmap=true`。`display.bitmap`以RGB565大端base64传输最多384像素小块；SDK据实际屏幕分块整帧。`pages.*`为不执行代码的JSON页面传输、保存和显示。未持有控制会话且非维护时，可显示明确启用的默认页；关闭会话/租约到期会先释放运行输出，再恢复默认页。进入会话后默认页让出屏幕。此行为不包含舵机程序自动恢复。
 
@@ -22,15 +22,16 @@ V0.2.1 将 UART 与原生 HWCDC 的接收缓冲统一设置为 8192 字节，覆
 | device.info | {} | firmware_family, firmware_version, protocol_version, target, capabilities, limits, boot_id |
 | device.status | {} | session_active, maintenance, storage_fault, config_revision, gpio 数组, servos 数组, led |
 | pins.list | {} | pins 数组，每项 pin/input/output/adc/reserved/owner |
-| config.get | {} | revision, config（schema_version=1，servos 数组） |
-| session.open | {} | session_id, lease_ms=6000；使用请求顶层 session_id |
+| config.get | {} | revision, config持久定义，session_config当前执行映射；均为schema_version=1、servos数组及可选display，音频另查audio.info |
+| session.open | {} | session_id, lease_ms=6000；首次接管清理后从空外设声明开始，同一session重复open不重置 |
 | session.heartbeat | {} | lease_ms |
 | session.close | {} | closed:true |
 | outputs.stop | {} | stopped:true；保留会话和配置，释放本会话运行输出 |
 | led.set | {red:整数0～32,green:整数0～32,blue:整数0～32} | 三色指令值，state=commanded，physical_verified=false |
 | led.off | {} | 三色全0，state=commanded，physical_verified=false |
 | maintenance.enter | {} | maintenance:true；停止输出，持久保存维护标记 |
-| config.apply | {config:{schema_version:1,servos:[…]},expected_revision:整数} | revision, config；只能在维护状态应用；保存成功才发布新配置 |
+| config.apply | {config:{schema_version:1,servos:[…]},expected_revision:整数} | revision, config；维护中保存并明确声明完整批量配置；整组互斥，成功才发布 |
+| servo.configure | {name,pin,min_angle,max_angle,min_pulse_us,max_pulse_us,persist?:bool} | revision, config当前执行映射, persisted；persist默认false，只声明该舵机；true额外保存该名称定义 |
 | maintenance.exit | {} | maintenance:false；不会自动输出舵机脉冲 |
 | gpio.setup | {pin:整数,mode:"input"/"input_pullup"/"input_pulldown"/"output"/"pwm"} | pin, mode |
 | gpio.read | {pin:整数} | pin, value=0/1；必须已 setup |
@@ -43,13 +44,15 @@ V0.2.1 将 UART 与原生 HWCDC 的接收缓冲统一设置为 8192 字节，覆
 
 device.info/status、pins.list、config.get 不要求会话，其余要求与已打开会话一致；另一会话打开时报 DEVICE_BUSY，过期会话须重新打开。心跳每 1 秒建议一次；设备过期 6 秒释放 GPIO 与 PWM，撤销舵机脉冲。释放信号不切断舵机电源，不保证机械负载安全。SDK 断连不自动重新执行动作。
 
-会话活动时每次有效身份的操作续租；显式心跳避免长时间无命令时掉线。会话到期、关闭、维护与 outputs.stop 均将 GPIO 恢复输入（高阻）并撤销 LEDC；关闭后配置仍保留。
+会话活动时每次有效身份操作续租；显式心跳避免长时间无命令时掉线。到期、关闭、维护与outputs.stop均将GPIO恢复高阻并撤销LEDC。stop/维护在同一会话内保留外设声明，正常close/到期清除临时声明，持久定义保留。清理失败保留故障runtime及owner供重试；新会话不得用历史定义覆盖故障实际占用。已明确启用的默认页仅在成功清理后按需申请屏幕。
+
+新原子display.configure/servo.configure/audio.configure在更改任何输出前检查参数、当前GPIO模式、显式外设声明和PWM通道预算，冲突返回RESOURCE_CONFLICT，不能先maintenance.enter抹掉冲突。单次配置保持原maintenance，不停止无关输出；屏幕/舵机persist=false只写RAM，persist=true仅保存明确目标定义。未同时声明的历史定义可重叠，运行声明及手动完整config.apply仍必须互斥。直接display.begin/pages.show/servo.move已保存名称时先按需申请并查冲突；未声明的servo.release幂等成功，不释放同脚普通GPIO。
 
 板载 RGB 指令通过单独的 `led` 逻辑设备执行，构建可明确选择GPIO38或GPIO48，普通GPIO接口拒绝占用当前选择的引脚。`device.info` 返回 builtin_led 描述和能力；`device.status.led` 返回 red/green/blue 最后成功指令值、driver_ok 和 physical_verified=false。上电主动发送熄灯帧；停止、维护、关闭及租约到期尝试发送熄灯帧，驱动成功才归零。驱动失败置 driver_ok=false，保留最后成功颜色，其物理状态未知；显式停止/关闭/进入维护返回 HARDWARE_ERROR，但仍释放 GPIO、舵机，并关闭会话或保存维护状态。RMT 写入超时后需复位恢复。没有光学反馈，不能仅凭回执声明实际灯色已验证。`gpio.read` 在 output 模式返回最后指令值且 source=commanded；输入模式 source=input；PWM 模式使用状态中的占空比，不通过数字读值冒充测量。
 
-维护模式允许查询、会话、停止、配置应用与幂等display.release；其余硬件命令报 MAINTENANCE_REQUIRED。换线流程：进入维护并确认 → 断电换线 → 上电仍为维护 → 连接并应用新配置 → 退出维护 → 显式测试动作。无有效配置时初始化为空舵机列表，不自动移动；保存或恢复display映射也不自动初始化SPI。
+维护模式允许查询、会话、停止、配置应用、新原子外设配置与幂等release；实际GPIO、绘图、舵机移动及录放仍报MAINTENANCE_REQUIRED。换线流程：进入维护并确认 → 断电换线 → 上电仍维护 → 连接并应用新配置 → 退出维护 → 显式测试。新会话无外设声明，不自动移动；保存或读取历史display定义不初始化SPI。
 
-servo 配置项：`name`（1～24 字节 ASCII 字母数字及下划线，首字符字母）、`pin`、`min_angle`、`max_angle`（0～180，严格递增）、`min_pulse_us`、`max_pulse_us`（500～2500，严格递增）。所有字段必须给出。最多 4 路；脉宽按完整 0～180 度线性换算，角度上下限独立限制。配置引脚互斥。配置结构不接受未知字段，避免拼写错误静默生效。
+servo配置项：`name`（1～24字节ASCII字母数字及下划线，首字符字母）、`pin`、`min_angle/max_angle`（0～180，严格递增）、`min_pulse_us/max_pulse_us`（500～2500，严格递增）。字段必须给出，persist仅原子命令可选且为bool。当前会话最多4路、引脚互斥；持久参数定义另行保存。脉宽按完整0～180度线性换算，角度上下限仅限制可发角度；未知字段拒绝。
 
 默认配置 `{ "schema_version":1,"servos":[] }`，所有可分配引脚空闲。当前参考板描述保守保留启动、原生 USB、UART0、模组存储与板载 RGB；以匹配发布目标为准，不能代表任意 S3 板。现有模块接线不能凭此自动识别。四路 1 kHz PWM 与四路 50 Hz 舵机分别使用有限通道，不提供任意频率接口。
 

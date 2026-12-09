@@ -93,6 +93,11 @@ void DeviceCore::writeProgramInfo(JsonObject target) const {
   target["boot_pending"] = program_boot_pending_; target["instruction"] = program_pc_;
   target["error"] = program_error_; target["cleanup_required"] = program_context_active_ && !program_running_;
   target["physical_verified"] = false;
+  target["schema_version"] = program_.schema_version;
+  target["interactive"] = program_interactive_;
+  target["page"] = program_page_;
+  auto variables = target["variables"].to<JsonObject>();
+  for (const auto& variable : program_variables_) variables[variable.name] = variable.value;
   auto counter = target["counter"].to<JsonObject>();
   counter["active"] = program_counter_.active; counter["name"] = program_counter_.name;
   counter["value"] = program_counter_.value; counter["interval_ms"] = program_counter_.interval_ms;
@@ -106,22 +111,41 @@ void DeviceCore::restoreProgramConfiguration() {
   program_context_active_ = false;
 }
 
-bool DeviceCore::startProgram() {
+bool DeviceCore::startProgram(uint32_t now_ms, bool interactive) {
   if (program_.canonical.empty() || maintenance_ || storage_fault_) return false;
+  if (interactive && (program_.schema_version != 2 || session_.empty())) {
+    program_error_ = "Interactive mode requires schema2 and an owning USB session"; return false;
+  }
   if (!stopOutputs()) { program_error_ = "Output cleanup failed before program start"; return false; }
   JsonDocument config;
   deserializeJson(config, program_.config_json);
   std::array<ServoSpec, kMaxServos> next{}; size_t count = 0; DisplaySpec display; std::string error;
-  if (!parseConfig(config.as<JsonObjectConst>(), next, count, display, error, true)) {
+  if (!parseConfig(config.as<JsonObjectConst>(), next, count, display, error, !interactive)) {
     program_error_ = error; return false;
   }
   program_previous_servos_ = servos_; program_previous_servo_count_ = servo_count_;
   program_previous_display_ = display_;
-  program_previous_audio_ = audio_; clearAudioSession();
+  program_previous_audio_ = audio_;
+  if (!interactive) clearAudioSession();
   servos_ = next; servo_count_ = count; display_ = display; display_brightness_ = display_.brightness;
   program_context_active_ = program_running_ = true;
+  program_interactive_ = interactive;
   program_counter_ = ProgramCounter{};
-  program_pc_ = 0; program_waiting_ = false; program_error_.clear(); return true;
+  program_variables_.clear();
+  for (const auto& spec : program_.variables)
+    program_variables_.push_back({spec.name, spec.start, spec.step, spec.interval_ms, now_ms});
+  program_pc_ = 0; program_waiting_ = false; program_error_.clear();
+  if (interactive && audio_.enabled) {
+    // The old audio driver was released by stopOutputs(). Reuse the public
+    // initialization and failure/ownership path, without starting capture.
+    JsonDocument empty, response;
+    response["ok"] = true; response["data"].to<JsonObject>();
+    dispatchAudio("audio.begin", empty.to<JsonObject>(), response);
+    if (!response["ok"].as<bool>()) {
+      failProgram("Interactive audio initialization failed: " + response["message"].as<std::string>()); return false;
+    }
+  }
+  return true;
 }
 
 void DeviceCore::failProgram(const std::string& error) {
@@ -152,10 +176,11 @@ void DeviceCore::tickProgramCounter(uint32_t now_ms) {
 void DeviceCore::tickProgram(uint32_t now_ms) {
   if (program_boot_pending_) {
     program_boot_pending_ = false;
-    if (!startProgram()) return;
+    if (!startProgram(now_ms)) return;
   }
   if (!program_running_) return;
   if (maintenance_ || storage_fault_) { failProgram("Program interrupted by maintenance or storage fault"); return; }
+  if (program_.schema_version == 2 && !tickProgramVariables(now_ms)) return;
   if (program_counter_.active) { tickProgramCounter(now_ms); return; }
   if (program_waiting_) {
     if (static_cast<uint32_t>(now_ms - program_wait_since_) < program_wait_ms_) return;
@@ -166,6 +191,9 @@ void DeviceCore::tickProgram(uint32_t now_ms) {
   for (unsigned budget = 0; budget < 8 && program_running_; ++budget) {
     if (program_pc_ >= program_.instructions.size()) {
       if (program_loop_) { program_pc_ = 0; return; }
+      // Page programs keep their background values and visible page alive.
+      // Schema1 retains the original finite-flow cleanup behavior.
+      if (program_.schema_version == 2) return;
       const bool stopped = stopOutputs();
       if (!stopped) program_error_ = "Program completed; output cleanup failed";
       else if (session_.empty()) resumeDefaultPage();
@@ -175,6 +203,40 @@ void DeviceCore::tickProgram(uint32_t now_ms) {
     if (instruction.op == "jump") { program_pc_ = instruction.target; continue; }
     JsonDocument args;
     if (deserializeJson(args, instruction.args_json)) { failProgram("Invalid compiled arguments"); return; }
+    if (instruction.op == "pages.show") {
+      const std::string id = args["id"].as<std::string>();
+      if (program_page_ != id || !display_active_) {
+        program_page_ = id; program_page_changed_ = true;
+        program_visible_values_.clear();
+      }
+      continue;
+    }
+    if (instruction.op == "variable.set" || instruction.op == "variable.add" || instruction.op == "if.variable") {
+      auto* variable = findProgramVariable(args["name"].as<std::string>());
+      if (!variable) { failProgram("Program variable was not declared"); return; }
+      if (instruction.op == "variable.set") variable->value = args["value"].as<int64_t>();
+      else if (instruction.op == "variable.add") {
+        const int64_t delta = args["delta"].as<int32_t>();
+        if ((delta > 0 && variable->value > std::numeric_limits<int64_t>::max() - delta) ||
+            (delta < 0 && variable->value < std::numeric_limits<int64_t>::min() - delta)) {
+          failProgram("Program variable reached its signed64bit limit"); return;
+        }
+        variable->value += delta;
+      } else {
+        const int64_t value = variable->value, threshold = args["value"].as<int64_t>();
+        const std::string compare = args["operator"].as<std::string>();
+        const bool result = compare == "<" ? value < threshold : compare == "<=" ? value <= threshold :
+            compare == "==" ? value == threshold : compare == "!=" ? value != threshold :
+            compare == ">=" ? value >= threshold : value > threshold;
+        if (!result) program_pc_ = instruction.target;
+      }
+      continue;
+    }
+    if (program_.schema_version == 2 && instruction.op == "display.begin" && display_active_ && display_driver_ok_)
+      continue;
+    if (program_.schema_version == 2 && (instruction.op == "display.fill" || instruction.op == "display.text" ||
+        instruction.op == "display.rect" || instruction.op == "display.line" || instruction.op == "display.release"))
+      clearProgramPage(false);
     if (instruction.op == "display.counter") {
       // Start its clock on a fresh tick after preceding SPI initialization.
       if (budget) { --program_pc_; return; }
@@ -227,8 +289,46 @@ void DeviceCore::tickProgram(uint32_t now_ms) {
   }
 }
 
-void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t) {
+void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms) {
   auto data = response["data"].as<JsonObject>();
+  if (op == "program.page.show" || op == "program.page.text") {
+    if (!program_running_ || !program_interactive_ || !program_context_active_ || maintenance_ || storage_fault_)
+      return rejectProgram(response, "RESOURCE_CONFLICT", "A healthy interactive schema2 program must own the current session");
+    const bool show = op == "program.page.show";
+    const auto id = args[show ? "id" : "page_id"].as<JsonString>();
+    if (args.size() != (show ? 1U : 3U) || !id.c_str() || id.size() != std::strlen(id.c_str()) ||
+        !validPageId(std::string(id.c_str(), id.size())) ||
+        !(show ? fields(args, {"id"}) : fields(args, {"page_id", "index", "text"})))
+      return rejectProgram(response, "INVALID_ARGUMENT", "Expected a declared Program page and bounded text arguments");
+    const ProgramPage* page = nullptr;
+    const std::string page_id(id.c_str(), id.size());
+    for (const auto& candidate : program_.pages) if (candidate.id == page_id) page = &candidate;
+    if (!page) return rejectProgram(response, "INVALID_ARGUMENT", "Program page was not found");
+    if (show) {
+      if (program_page_ != page_id || !display_active_) {
+        clearProgramPage(false); program_page_ = page_id; program_page_changed_ = true;
+      }
+    } else {
+      const auto text = args["text"].as<JsonString>();
+      if (!args["index"].is<uint32_t>() || args["index"].is<bool>() ||
+          args["index"].as<uint32_t>() >= page->instructions.size() ||
+          page->instructions[args["index"].as<size_t>()].op != "display.text" ||
+          !text.c_str() || text.size() != std::strlen(text.c_str()) ||
+          !validPageText(std::string(text.c_str(), text.size())))
+        return rejectProgram(response, "INVALID_ARGUMENT", "Text index must reference a static text instruction and1..192 UTF8 bytes");
+      const size_t index = args["index"].as<size_t>();
+      const std::string value(text.c_str(), text.size());
+      auto& overrides = program_page_text_overrides_[page_id];
+      const auto previous = overrides.find(index);
+      if (previous == overrides.end() || previous->second != value) {
+        overrides[index] = value;
+        if (program_page_ == page_id) program_page_changed_ = true;
+      }
+      data["index"] = index;
+    }
+    data["id"] = page_id; data["state"] = "commanded"; data["physical_verified"] = false;
+    return;
+  }
   if (op == "program.download") {
     if (!fields(args, {})) return rejectProgram(response, "INVALID_ARGUMENT", "download takes no arguments");
     if (program_.canonical.empty()) return rejectProgram(response, "DEVICE_NOT_FOUND", "No saved program");
@@ -242,10 +342,15 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
     data["stopped"] = true; return;
   }
   if (op == "program.start") {
-    if (!fields(args, {})) return rejectProgram(response, "INVALID_ARGUMENT", "start takes no arguments");
+    const bool has_interactive = !args["interactive"].isUnbound();
+    if (!fields(args, {"interactive"}) || (has_interactive && !args["interactive"].is<bool>()))
+      return rejectProgram(response, "INVALID_ARGUMENT", "start optionally accepts one boolean interactive argument");
+    const bool interactive = has_interactive && args["interactive"].as<bool>();
     if (maintenance_ || storage_fault_) return rejectProgram(response, "MAINTENANCE_REQUIRED", "Leave maintenance with valid storage before starting");
     if (program_.canonical.empty()) return rejectProgram(response, "DEVICE_NOT_FOUND", "No saved program");
-    if (!startProgram()) return rejectProgram(response, "HARDWARE_ERROR", program_error_);
+    if (interactive && program_.schema_version != 2)
+      return rejectProgram(response, "PROGRAM_INVALID", "Interactive mode requires schema2");
+    if (!startProgram(now_ms, interactive)) return rejectProgram(response, "HARDWARE_ERROR", program_error_);
     writeProgramInfo(data); return;
   }
   if (op != "program.save" && op != "program.enable" && op != "program.disable" && op != "program.clear")
@@ -271,6 +376,7 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
   if (saved.size() > 3584 || !hardware_.saveProgramState(saved))
     return rejectProgram(response, "STORAGE_ERROR", "Program was not confirmed saved; previous in-memory program retained, no automatic retry");
   program_ = std::move(next); program_enabled_ = enabled; program_loop_ = loop;
+  program_variables_.clear();
   if (op == "program.clear") program_counter_ = ProgramCounter{};
   program_pc_ = 0; program_error_.clear(); writeProgramInfo(data);
 }

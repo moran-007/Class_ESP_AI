@@ -3,6 +3,7 @@
 #include "board_rgb.h"
 #include "board_display.h"
 #include "board_audio.h"
+#include "board_clock.h"
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -49,14 +50,31 @@ class EspHardware final : public Hardware {
   bool stopWifi() override;
   bool startWifi(const std::string& ssid, const std::string& password) override;
   std::string wifiIp(const std::string& ssid) override;
+  bool clockAvailable() const override { return true; }
+  bool loadClock(std::string& settings) override;
+  bool saveClock(const std::string& settings) override;
+  bool applyClock(const ClockSpec& spec) override { return clock_.configure(spec); }
+  bool requestClockSync() override { return clock_.requestSync(); }
+  void serviceClock(bool connected) override { clock_.service(connected); }
+  ClockSnapshot clockStatus() const override { return clock_.snapshot(); }
+  bool userDataResetAvailable() const override { return true; }
+  bool recoveryBootAvailable() const override { return true; }
+  bool validateOriginalFirmware() override;
+  bool selectOriginalFirmware() override;
+  bool resetUserData(bool keep_wifi) override;
+  void scheduleRestart() override { restart_requested_ = true; }
+  void serviceRestart();
 
  private:
   Preferences preferences_;
   bool storage_ready_ = false;
+  bool preferences_open_ = false;
+  bool restart_requested_ = false;
   std::string boot_id_;
   BoardRgb rgb_{kBuiltinRgbPin};
   BoardDisplay display_;
   BoardAudio audio_;
+  BoardClock clock_;
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
   bool attach(int pin, bool servo);
 };

@@ -656,7 +656,11 @@ class Programs:
             token = self._record_token
             self._beginning = True
         try:
-            config = self._robot.config.get()['config']
+            configuration = self._robot.config.get()
+            if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+                config = configuration['session_config']
+            else:
+                config = configuration['config']
             status = self._robot.get_status()
             if status.get('maintenance') is not False:
                 raise ValueError('请先完成外设配置并robot.start，再begin录制')

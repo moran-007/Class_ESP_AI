@@ -3,12 +3,21 @@
 #include <cstring>
 #include <initializer_list>
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 namespace ai_maker {
 namespace {
 bool number(JsonVariantConst value, int low, int high) {
   return value.is<int>() && !value.is<bool>() && value.as<int>() >= low && value.as<int>() <= high;
+}
+bool signed64(JsonVariantConst value) { return value.is<int64_t>() && !value.is<bool>(); }
+bool signed32(JsonVariantConst value) {
+  return signed64(value) && value.as<int64_t>() >= std::numeric_limits<int32_t>::min() &&
+      value.as<int64_t>() <= std::numeric_limits<int32_t>::max();
+}
+bool comparison(JsonVariantConst value) {
+  return value == "<" || value == "<=" || value == "==" || value == "!=" || value == ">=" || value == ">";
 }
 bool keys(JsonObjectConst object, std::initializer_list<const char*> allowed) {
   for (JsonPairConst pair : object) {
@@ -86,6 +95,18 @@ struct Compiler {
   size_t nodes = 0;
 
   bool fail(const char* message) { error = message; return false; }
+  bool variable(JsonVariantConst value) const {
+    if (!name(value)) return false;
+    const auto id = value.as<std::string>();
+    for (const auto& item : model.variables) if (item.name == id) return true;
+    return false;
+  }
+  bool page(JsonVariantConst value) const {
+    if (!name(value)) return false;
+    const auto id = value.as<std::string>();
+    for (const auto& item : model.pages) if (item.id == id) return true;
+    return false;
+  }
   bool mappedPin(int pin) const {
     for (JsonVariantConst servo : config["servos"].as<JsonArrayConst>())
       if (number(servo["pin"], 0, 48) && servo["pin"].as<int>() == pin) return true;
@@ -116,6 +137,14 @@ struct Compiler {
     return true;
   }
   bool action(const std::string& op, JsonObjectConst args) const {
+    if (model.schema_version == 2) {
+      if (op == "pages.show") return keys(args, {"id"}) && page(args["id"]);
+      if (op == "variable.set") return keys(args, {"name", "value"}) && variable(args["name"]) && signed64(args["value"]);
+      if (op == "variable.add") return keys(args, {"name", "delta"}) && variable(args["name"]) && signed32(args["delta"]);
+      if (op == "if.variable") return keys(args, {"name", "operator", "value"}) && variable(args["name"]) &&
+          comparison(args["operator"]) && signed64(args["value"]);
+      if (op == "display.counter") return false;
+    }
     if (op == "led.off") return keys(args, {});
     if (op == "led.set") return keys(args, {"red", "green", "blue"}) &&
       number(args["red"], 0, 32) && number(args["green"], 0, 32) && number(args["blue"], 0, 32);
@@ -128,8 +157,7 @@ struct Compiler {
     if (op == "pwm.write") return keys(args, {"pin", "duty"}) && pin(args["pin"]) && number(args["duty"], 0, 100);
     if (op == "if.digital") return keys(args, {"pin", "value"}) && pin(args["pin"]) && number(args["value"], 0, 1);
     if (op == "if.analog") return keys(args, {"pin", "operator", "value"}) && pin(args["pin"], true) && number(args["value"], 0, 4095) &&
-      (args["operator"] == "<" || args["operator"] == "<=" || args["operator"] == "==" ||
-       args["operator"] == "!=" || args["operator"] == ">=" || args["operator"] == ">");
+      comparison(args["operator"]);
     if (op == "servo.move" || op == "servo.release") {
       const auto s = servo(args["device"]);
       if (s.isNull()) return false;
@@ -162,6 +190,69 @@ struct Compiler {
       number(args["y0"], 0, height - 1) && number(args["y1"], 0, height - 1);
     return false;
   }
+  bool variables(JsonArrayConst items) {
+    if (items.isNull() || items.size() > 8) return fail("Program supports at most8 integer variables");
+    for (JsonVariantConst value : items) {
+      const auto item = value.as<JsonObjectConst>();
+      if (item.isNull() || !keys(item, {"name", "start", "step", "interval_ms"}) ||
+          !name(item["name"]) || variable(item["name"]) || !signed64(item["start"]) || !signed32(item["step"]) ||
+          !number(item["interval_ms"], 0, 60000)) return fail("Variable fields, name or integer range are invalid");
+      const uint32_t interval = item["interval_ms"].as<uint32_t>();
+      if ((interval == 0 && item["step"].as<int32_t>() != 0) || (interval != 0 && interval < 50))
+        return fail("Variable interval must be0 with step0, or50 through60000ms");
+      model.variables.push_back({item["name"].as<std::string>(), item["start"].as<int64_t>(),
+                                item["step"].as<int32_t>(), interval});
+    }
+    return true;
+  }
+  bool pages(JsonArrayConst items) {
+    if (items.isNull() || items.size() > 8) return fail("Program supports at most8 named pages");
+    for (JsonVariantConst value : items) {
+      const auto item = value.as<JsonObjectConst>();
+      if (item.isNull() || !keys(item, {"id", "steps"}) || !name(item["id"]) || page(item["id"]) ||
+          !item["steps"].is<JsonArrayConst>() || item["steps"].size() == 0) return fail("Page requires a unique id and nonempty steps");
+      int width = 0, height = 0;
+      if (!displaySize(width, height)) return fail("Named pages require a configured screen");
+      ProgramPage compiled; compiled.id = item["id"].as<std::string>();
+      struct Region { int x, y, width, height; };
+      std::vector<Region> regions;
+      for (JsonVariantConst step : item["steps"].as<JsonArrayConst>()) {
+        if (++nodes > 64) return fail("Program has more than64 steps");
+        const auto node = step.as<JsonObjectConst>();
+        if (node.isNull() || !keys(node, {"op", "args"}) || !string(node["op"], 32) ||
+            !node["args"].is<JsonObjectConst>()) return fail("Page step requires only op and object args");
+        const auto op = node["op"].as<std::string>();
+        const auto args = node["args"].as<JsonObjectConst>();
+        if (op == "display.value" || op == "display.clock") {
+          int minimum_width = 7, minimum_height = 16;
+          if (op == "display.value") {
+            if (!keys(args, {"name", "x", "y", "width", "height", "color", "background"}) ||
+                !variable(args["name"])) return fail("Page value field or variable reference is invalid");
+          } else {
+            if (!keys(args, {"x", "y", "width", "height", "color", "background", "format"}) ||
+                !string(args["format"], 8) ||
+                (args["format"] != "time" && args["format"] != "date" && args["format"] != "datetime"))
+              return fail("Page clock format or fields are invalid");
+            minimum_width = args["format"] == "time" ? 56 : 70;
+            minimum_height = args["format"] == "datetime" ? 32 : 16;
+          }
+          if (!number(args["x"], 0, width - 1) || !number(args["y"], 0, height - 1) ||
+              !number(args["width"], minimum_width, width - args["x"].as<int>()) ||
+              !number(args["height"], minimum_height, height - args["y"].as<int>()) ||
+              !number(args["color"], 0, 65535) || !number(args["background"], 0, 65535))
+            return fail("Page dynamic field geometry or colors are invalid");
+          const Region region{args["x"].as<int>(), args["y"].as<int>(), args["width"].as<int>(), args["height"].as<int>()};
+          for (const auto& prior : regions) if (region.x < prior.x + prior.width && prior.x < region.x + region.width &&
+              region.y < prior.y + prior.height && prior.y < region.y + region.height) return fail("Page dynamic fields must not overlap");
+          regions.push_back(region);
+        } else if ((op != "display.fill" && op != "display.text" && op != "display.rect" && op != "display.line") || !action(op, args))
+          return fail("Page supports only static drawing, value and clock fields");
+        compiled.instructions.push_back({op, json(args), 0});
+      }
+      model.pages.push_back(std::move(compiled));
+    }
+    return true;
+  }
   bool steps(JsonArrayConst sequence, size_t depth, bool empty_allowed) {
     if (sequence.isNull() || (!empty_allowed && sequence.size() == 0)) return fail("Program branches require step arrays");
     for (size_t position = 0; position < sequence.size(); ++position) {
@@ -176,7 +267,7 @@ struct Compiler {
           return fail("A counter must be the last root step and cannot appear in a branch");
         model.has_counter = true;
       }
-      const bool condition = op == "if.digital" || op == "if.analog";
+      const bool condition = op == "if.digital" || op == "if.analog" || (model.schema_version == 2 && op == "if.variable");
       if (!(condition ? keys(node, {"op", "args", "then", "else"}) : keys(node, {"op", "args"})) ||
           !action(op, node["args"].as<JsonObjectConst>())) return fail("Unsupported or invalid program action arguments");
       const size_t index = model.instructions.size();
@@ -209,13 +300,22 @@ bool parseProgram(const std::string& source, ProgramModel& output, std::string& 
     error = "Program JSON cannot be parsed"; return false;
   }
   const auto root = doc.as<JsonObjectConst>();
-  if (!keys(root, {"schema_version", "config", "steps"}) || !number(root["schema_version"], 1, 1) ||
+  if (!number(root["schema_version"], 1, 2) ||
       !root["config"].is<JsonObjectConst>() || !root["steps"].is<JsonArrayConst>()) {
-    error = "Expected schema_version1, config object and steps array"; return false;
+    error = "Expected schema_version1 or2, config object and steps array"; return false;
+  }
+  const int version = root["schema_version"].as<int>();
+  if ((version == 1 && !keys(root, {"schema_version", "config", "steps"})) ||
+      (version == 2 && (!keys(root, {"schema_version", "config", "variables", "pages", "steps"}) ||
+                       !root["variables"].is<JsonArrayConst>() || !root["pages"].is<JsonArrayConst>()))) {
+    error = "Program root fields do not match its schema version"; return false;
   }
   ProgramModel candidate;
+  candidate.schema_version = version;
   candidate.canonical = json(root); candidate.config_json = json(root["config"]);
   Compiler compiler{root["config"].as<JsonObjectConst>(), candidate, error};
+  if (version == 2 && (!compiler.variables(root["variables"].as<JsonArrayConst>()) ||
+                       !compiler.pages(root["pages"].as<JsonArrayConst>()))) return false;
   if (!compiler.steps(root["steps"].as<JsonArrayConst>(), 0, false)) return false;
   output = std::move(candidate);
   return true;

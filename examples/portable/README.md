@@ -1,10 +1,12 @@
+SDK0.12.0 / 主教学固件0.11.0：示例可从国内下载站获取；29展示按当前程序申请引脚，18是无网络凭据的只读设备查询。
+
 # 可复制到其他电脑的SDK示例
 
-实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
+实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
-这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。SDK0.11.0由阿里云下载页分发，GitHub历史附件仍保留旧版本。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。
+这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。本地新包尚未发布GitHub附件，公开0.9.0下载仍提供旧SDK。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。
 
-有完整工程时只运行一次 [项目安装入口](https://github.com/moran-007/Class_ESP_AI/blob/main/安装Python环境.cmd)，用根目录 `.venv` 运行所有示例，不用再装 wheel。只带走几个 `.py` 时，在目标电脑的同一 Python 环境里安装一次相应 SDK wheel；带图片/Turtle 时一次安装该 wheel 的 `[drawing]` 并使用带 Tcl/Tk 的 Python。详见 [跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
+有完整工程时只运行一次 [项目安装入口](../../安装Python环境.cmd)，用根目录 `.venv` 运行所有示例，不用再装 wheel。只带走几个 `.py` 时，在目标电脑的同一 Python 环境里安装一次相应 SDK wheel；带图片/Turtle 时一次安装该 wheel 的 `[drawing]` 并使用带 Tcl/Tk 的 Python。详见 [跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
 
 | 文件 | 所需外设/行为 |
 |---|---|
@@ -35,9 +37,12 @@
 | [26_default_pages.py](26_default_pages.py) | 同上：显式生成默认三页，替换第2页、追加第4页，再编排主流程；不修改原robot.pages页面包。 |
 | [27_restore_defaults.py](27_restore_defaults.py) | SDK0.10.1 / 固件0.9.1。默认只读查询；改ACTION后清课程数据并重启，KEEP_WIFI/BOOT_ORIGINAL分别选择保留网络或启动原教学镜像。 |
 | [28_ai_pages_clock.py](28_ai_pages_clock.py) | SDK0.11.0 / 固件0.10.0。默认打印模型；--run保存网络、NTP与新Program，自动两次文字提问、四页实时切换、板端跨页秒数和分段回答播报；旧Program备份到报告目录。 |
-| [Wi-Fi 屏幕真机测试](https://github.com/moran-007/Class_ESP_AI/blob/main/tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
+| [29_session_pins.py](29_session_pins.py) | SDK0.12.0 / 固件0.11.0及session_pin_claims。无屏幕时GPIO4作普通输出，展示GPIO与舵机会话声明的双向冲突；不移动舵机、不改持久接线。 |
+| [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
+
+SDK0.12.0配合固件0.11.0时，display/servo.set只声明本次会话，不再写持久接线；audio.set同样按当前占用检查。正常关闭程序后临时声明释放，历史参数不挡新的GPIO实验。原子set不主动进入维护、不停无关输出，失败先报RESOURCE_CONFLICT；旧固件仍沿用维护/持久映射预占流程。开机页面只在用户明确启用后按已连接屏幕工作。
 
 音频功能要求教学固件0.5.0；旧固件会明确报不支持，不模拟成功。默认接线来自原项目但不是强制接口。INMP441的SD是**音频数据输出**，接ESP32 din；MAX98357A的DIN接ESP32 dout，功放SD/EN是**关断控制**，不是数据。换线先维护、断电。麦克风L/R接地选left；若接高电平，set中改mic_channel="right"。
 
