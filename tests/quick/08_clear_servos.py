@@ -1,7 +1,9 @@
 """删除全部舵机映射并释放信号；之后 GPIO12 等可重新用于普通实验。"""
-from _board import connect
+from ai_robot import Robot
 
-with connect() as robot:
+PORT = "AUTO"
+
+with Robot(port=PORT) as robot:
     robot.maintenance.enter()
     current = robot.config.get()
     current["config"]["servos"] = []

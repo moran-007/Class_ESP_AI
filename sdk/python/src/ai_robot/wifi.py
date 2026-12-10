@@ -41,14 +41,15 @@ class Wifi:
         """Read link and last provisioning status; never returns the password."""
         return self._request("status")
 
-    def _connect_and_wait(self, name: str, password: str, *, progress: bool) -> dict:
+    def provision(self, ssid: str, password: str, *, progress: bool = True) -> dict:
+        """Wait for the provisioning result and preserve the previous profile on failure."""
         def report(message):
             if progress:
                 print(f"[Wi-Fi] {message}", flush=True)
 
         report("1/3 发送配网请求…")
         try:
-            result = self.connect(name, password)
+            result = self.connect(ssid, password)
             started = monotonic()
             reminder = started + 5
             if result["provisioning"] == "connecting":
@@ -77,6 +78,15 @@ class Wifi:
             report("3/3 等待结束，设备仍未确认配网完成。可稍后查询状态。")
         return result
 
+    def list_connected(self) -> list[dict[str, str]]:
+        """Return the current Wi-Fi name and IPv4, or an empty list."""
+        status = self.status()
+        if status["state"] != "connected" or not status["ip"]:
+            return []
+        return [{"ssid": status["ssid"], "ip": status["ip"]}]
+
     def clear(self) -> dict:
         """Remove the saved Wi-Fi profile and turn off Wi-Fi."""
         return self._request("clear")
+
+    forget_network = clear

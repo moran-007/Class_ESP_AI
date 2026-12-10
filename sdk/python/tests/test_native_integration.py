@@ -73,17 +73,14 @@ class NativeIntegrationTests(unittest.TestCase):
         self.addCleanup(robot.close)
         return robot
 
-    def test_servo_configure_maintenance_move_remap_and_close(self):
+    def test_servo_configure_persists_without_stopping_other_devices(self):
         robot = self.connect()
         self.assertEqual(robot.get_info()["firmware_family"], "ai-maker-s3")
         self.assertTrue(robot.get_info()["capabilities"]["servo"])
         original = robot.config.get()
         applied = robot.servo.configure("head", 12, min_angle=30, max_angle=150)
         self.assertGreater(applied["revision"], original["revision"])
-        self.assertTrue(robot.get_status()["maintenance"])
-        with self.assertRaises(DeviceError) as raised: robot.servo.move("head", 60)
-        self.assertEqual(raised.exception.code, "MAINTENANCE_REQUIRED")
-        robot.maintenance.exit()
+        self.assertFalse(robot.get_status()["maintenance"])
         commanded = robot.servo.move("head", 60)
         self.assertEqual(commanded["angle"], 60)
         self.assertEqual(commanded["state"], "commanded")
@@ -122,6 +119,7 @@ class NativeIntegrationTests(unittest.TestCase):
         robot = self.connect()
         original = robot.config.get()
         robot.servo.configure("head", 12)
+        robot.maintenance.enter()  # Full config.apply keeps its explicit maintenance contract.
         with self.assertRaises(DeviceError) as raised:
             robot.config.apply(original["config"], expected_revision=original["revision"])
         self.assertEqual(raised.exception.code, "CONFIG_REVISION_MISMATCH")

@@ -63,7 +63,6 @@ void DeviceCore::dispatchAudio(const std::string& op, JsonObjectConst args, Json
   auto data = response["data"].as<JsonObject>();
   if (!kAudioTransportSupported) return fail(response, "UNSUPPORTED_OPERATION", "PCM streaming requires native USB CDC firmware, not 115200 UART");
   if (op == "audio.configure") {
-    if (!maintenance_) return fail(response, "MAINTENANCE_REQUIRED", "Enter maintenance before changing audio wiring");
     if (!keys(args, {"bclk", "ws", "din", "dout", "sd", "mic_channel", "volume"}))
       return fail(response, "CONFIG_INVALID", "Unknown audio configuration field");
     for (const char* key : {"bclk", "ws", "din", "dout", "sd", "volume"})
@@ -87,8 +86,10 @@ void DeviceCore::dispatchAudio(const std::string& op, JsonObjectConst args, Json
         return fail(response, "CONFIG_INVALID", "Audio signals must use distinct GPIOs");
       if (servoForPin(pin) || (display_.enabled && (pin == display_.sck || pin == display_.mosi ||
           pin == display_.cs || pin == display_.dc || pin == display_.rst || pin == display_.backlight)) ||
-          modes_[pin] != PinMode::Unset)
-        return fail(response, "RESOURCE_CONFLICT", "Audio GPIO is already assigned to another device");
+          modes_[pin] != PinMode::Unset || sdPin(pin)) {
+        const auto message = "Audio GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin);
+        return fail(response, "RESOURCE_CONFLICT", message.c_str());
+      }
     }
     if (!releaseAudioDevice(false)) return fail(response, "HARDWARE_ERROR", "Old audio resources could not be released");
     audio_ = next; writeAudioInfo(data); return;

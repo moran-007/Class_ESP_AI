@@ -1,12 +1,48 @@
 # AI 小创客本地 Python SDK
 
-Python 3.11+ 可从 GitHub 安装 SDK 和串口、绘图依赖。Turtle 窗口还需要 Python 带 Tcl/Tk。
+## 0.17.0：统一课堂与可视化训练
+
+只安装这个SDK即可自动处理图像、声音、摄像头和MediaPipe等Python依赖，并包含十二个实验界面和32—51号示例。直接用`from ai_robot import open_lab; open_lab('image')`打开低年级图像采集/标注/训练窗口；高年级用`ImageTrainer`采集训练，`Vision(image_model='课堂模型.npz')`加载同一模型。`copy_examples('我的AI示例')`复制附带代码，默认保留已有文件。最短程序、国内镜像安装、参数/错误/返回及验证见[统一SDK说明](../../docs/可视化训练与统一SDK.md)。
+
+## 0.17.0：直接Python识别与电脑预览（本地未发布）
+
+`Vision.preview(result)`明确打开电脑预览，`preview_wait(seconds)`处理Q/Esc/X退出；关闭Vision时释放自有窗口。`Vision.image/gesture`及`recognize_image/recognize_gesture`返回结果，自己的if控制屏幕/动作；原有接口保留。MediaPipe库随统一SDK安装，固定预训练权重由`prepare_vision_models`显式准备。模型在用户目录，基础导入不加载框架。参数、最短代码、返回/错误、限制和验证见[Python识别函数](../../docs/Python识别函数.md)，可复制45/46号程序。
+
+### 0.14.0已有十二实验能力
+
+新增`learning.image/vision/gesture`、`evaluation/evaluation_adapters`、`multimodal/hardware_learning`；原六实验核心和接口保留。统一SDK包含本地路径依赖，YOLO/MobileNet/Ollama扩展与权重仍需另行准备。各公开模块的配置、短例、返回/错误、限制与分项验证见[新增实验融合说明](../../docs/新增实验融合说明.md)。
+
+### 0.13.0已有能力
+
+新增`ai_robot.learning.knn/text/sound`、`knowledge/planning/agent/lab_gateway`纯核心；`ActionExecutor`与`HardwareBindings`复用注入的Robot执行有限计划，`ClassificationResult/Frame/Detection/PerceptionResult/VisionProvider`定义主机扩展契约。原`robot.ai`及USB协议保留。基础导入不加载NumPy、Tkinter或麦克风，声音可选安装`./sdk/python[sound]`，电脑麦克风可用`[microphone]`。十二个GUI在独立`labs/`包，安装`./sdk/python ./labs`后运行`python -m ai_maker_labs --list`。
+
+完整参数、返回、错误与限制见[AI接口说明](../../docs/AI实验与硬件协同.md)，可复制示例为32—38号。真实运行需显式`--run`和本板COM/IO；默认不连接设备。算法与原生C++核心联调不代表实物确认，`physical_verified=False`保留。38号视觉示例仍是接口测试；新增真实后端通过可选依赖及显式本地权重接入，需另行核验。
+
+本轮未发布源码增加 `sd_files=true` 对应的 `robot.sd.mount/create_test_directory/write_bytes/write_text/read_bytes/read_text/list_files/abort_upload`。文件操作限 `/ai_maker_test`，只向本次会话新建目录独占创建ASCII文件名，不覆盖、不删除、不格式化；最多1MiB/文件、768字节/上传块、长度与CRC32提交校验，失败保留部分文件且不自动重发。普通控制会话中使用，只有 `status()`为只读缓存；挂载后保留SD引脚声明，`release()`负责卸载清理。
+
+文件操作/清理首次观察到CD拔卡后锁存 `NO_CARD`，插回也不续用旧挂载，须成功 `release()`后重新 `mount()`。旧挂载不向替换卡继续事务，文件系统/主机/GPIO分阶段清理，失败保留owner，release耗时同样补偿租约。未观察到的瞬间拔插不能保证检测；异常可能留下部分文件，不自动删除或重发，不声明热插拔无损或掉电恢复能力。
+
+[31_sd_media.py](../../examples/portable/31_sd_media.py)在SD卡存BMP/TXT/WAV、读回SHA256并通过电脑中继显示图片、中文文字及音频元数据；不依赖Pillow或本机素材，不启动当前PCB Codec播声，也不是脱机播放。[硬件入口](../../tests/hardware/06_sd_media.py)需 `--port COM12 --run` 才连接执行。当前SD和TFT固定接线、完整参数/返回/错误及分项验证见 [开发指南](../../docs/开发指南.md#sd-文件写入与媒体显示本次未发布扩展) 和 [PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)。引脚复用本轮仅判断，不切换模式或改GPIO；`physical_verified=False`保留。
+
+上一轮未发布扩展提供 `robot.sd.probe/status/release`，需要 `sd_probe=true`。默认按当前PCB四位SDMMC `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`、20MHz探测，读取物理容量与首扇区CRC32后释放引脚；probe不挂载文件系统、不写卡/格式化/NVS。检查 `read_ok and cleanup_ok`，无卡或读失败仍返回带error的诊断报告。`status()`可用于只读Robot，仅取缓存；probe/release要求控制会话，不自动重试。可复制程序：[30_sd_probe.py](../../examples/portable/30_sd_probe.py)；[完整参数与错误](../../docs/开发指南.md#sd-卡只读探测本次未发布扩展)、[当前PCB接线](../../docs/SD卡测试与接线.md)。probe-only固件的 `sd_files=false`，须升级本轮源码固件才获得文件API；旧PCB示例接线不作为本次测试基线，实物结果须独立验证。
+
+当前本地源码SDK为 **0.17.0**，教学固件 **0.11.0** 新增 `session_pin_claims=true`，按当前独立程序申请引脚。本轮新版本尚未发布；下面国内下载入口与安装命令仍对应已发布 **0.11.0**：[阿里云SDK下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)。交互页面、音频协作和板端网络时钟仍需教学固件0.10.0对应能力；SDK不会自动刷写固件。
+
+新固件中，历史屏幕/舵机接线只作持久参数定义，不占新控制会话的GPIO。`display.set/servo.set/audio.set`在当前会话显式申请引脚；前两者只写RAM，兼容 `configure`额外保存明确目标参数。配置保持原维护状态，冲突在停止输出或保存前返回 `RESOURCE_CONFLICT`，无关GPIO继续运行。正常close或租约到期释放临时声明，清理失败保留故障owner。`config.get()`的 `config/session_config`分别是持久定义和当前执行映射，动作录制取当前映射。系统保留脚及硬件能力限制不变。可复制示例：[29_session_pins.py](../../examples/portable/29_session_pins.py)。连接旧固件时保留原维护/持久映射预占流程，需升级0.11.0固件才获得此自由度。
+
+`robot.restore_defaults()`默认全清课程数据及Wi-Fi并重启，`keep_wifi=True`保留网络，`boot_original=True`可选预装原教学镜像，需要固件0.9.1对应能力。固化页面/后台整数需要0.9.0的`standalone_page_program`。详见[开发指南](../../docs/开发指南.md)。
+
+Python 3.11+ 可直接安装；绘图扩展需要Pillow，Turtle窗口还需要Python带Tcl/Tk。
 
 ```powershell
-python -m pip install "ai-maker-robot[drawing] @ https://github.com/moran-007/Class_ESP_AI/releases/download/v0.9.0/ai_maker_robot-0.9.0-py3-none-any.whl"
+python -m pip install --upgrade "ai-maker-robot[drawing] @ https://voice.bsnlch.xyz/downloads/ai-maker-sdk/0.11.0/ai_maker_robot-0.11.0-py3-none-any.whl"
 ```
 
 在这个 Python 环境中运行 `from ai_robot import Robot` 即可使用。安装方法见 [跨电脑说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
+
+源码 SDK 0.9.1 增加 `led.set_rgb()`、`pwm.set_duty()`、`display.draw_text()`、`wifi.provision()` 等名称，现有写法仍可使用。全部例子和引脚数量限制见 [开发指南](../../docs/开发指南.md)。
+
+本地 0.9.1 还提供 AI 任务的 `submit_text/submit_audio/get_job/wait_job`，可在超时后凭任务号继续读取，或通过 `threading.Event` 停止本地等待。`robot.ai.cancel_recording()` 可丢弃未提交的录音，`start_recording/finish_recording(play=False)` 支持仅麦克风交互，`talk(stream=True)` 逐段播报长回复。沿用现有固件和网关协议，不取消服务器已接受的任务。可复制示例见 [任务控制](../../examples/portable/23_ai_jobs.py) 与 [录音控制](../../examples/portable/24_ai_record_control.py)。已发布 0.9.0 不包含这些新增接口。
 
 ## 0.7板端每秒加一
 
@@ -72,7 +108,7 @@ with Robot(port="COM5") as robot:
 
 支持RGB、数字IO/PWM、舵机、屏幕文字/图形、wait及when_digital/when_analog；3072个UTF8字节、64源节点、4层条件。Program使用独立静态屏幕/舵机映射快照，运行时临时使用，停止后恢复live映射与休眠的会话音频映射，不自动开始收音。Program不能序列化任意Python函数/if/while、Turtle窗口、音频、图片或云端请求。固件升级一次后，改流程只需要save；严格的参数/硬件资源错误会拒绝或停止，动作不自动重发。详细示例见主开发指南和examples/portable/12～14。
 
-组合外设的调用顺序：**先audio/display/servo.set配置映射 → robot.start退出维护并初始化 → digital/analog/pwm.set设置即时GPIO模式 → 读写动作**。digital/analog/pwm.set立即发送gpio.setup，不是延迟配置；不能在维护状态下与映射set混排。
+推荐组合顺序：**audio/display/servo.set → robot.start必要时退出维护并初始化 → digital/analog/pwm.set → 读写动作**。新固件也可先设置普通GPIO再声明无冲突外设，set不主动进入维护、不停止无关输出；digital/analog/pwm.set仍立即设置模式，维护状态下不能执行。旧固件仍按原顺序配置，避免后续set停止已有输出。
 
 ## 直接安装与跨电脑导入
 
@@ -118,7 +154,7 @@ IO均可改为当前板合法空闲脚。INMP441的BCLK/WS/SD分别接bclk/ws/di
 
 | 方法 | 参数/结果 |
 |---|---|
-| `audio.set(bclk=42,ws=41,din=21,dout=40,sd=39,*,mic_channel="left",volume=20)` | 保存本会话运行时映射并保持维护；din/dout/sd可-1，至少一个数据方向，所有实际脚互斥；mic_channel为left/right，volume整数0～100。无音频NVS写入，不在复位后自动启用 |
+| `audio.set(bclk=42,ws=41,din=21,dout=40,sd=39,*,mic_channel="left",volume=20)` | 声明本会话映射，新固件先查冲突并保持原维护状态，旧固件仍保持维护；din/dout/sd可-1，至少一方向，实际脚互斥；mic_channel为left/right，volume整数0～100。不写NVS，不在复位后自动启用 |
 | `audio.info()` | 返回配置、活动、driver_ok、recording/playing、字节计数及固定格式元数据 |
 | `audio.begin()` | 显式初始化，通常用robot.start统一调用；不开始录放 |
 | `audio.record(seconds=3)` | 大于0、最多30秒；按采样数量取整，返回AudioClip，发生错误会尽力audio.stop并保留原错误，不重试读块 |
@@ -129,7 +165,7 @@ IO均可改为当前板合法空闲脚。INMP441的BCLK/WS/SD分别接bclk/ws/di
 | `audio.release()` | 释放I2S硬件，保留本会话映射；之后start可重新初始化 |
 | `audio.unconfigure()` | 同时清除本会话映射和占用，之后须再次set |
 
-音频映射会在本会话的维护、其他配置应用、stop后保留；会话关闭或租约到期后清除。与屏幕/舵机已保存映射冲突会拒绝。修改接线前进入维护并确认、断电换线；音频I2S初始化/流出错不等于实物不存在探测。sd=-1时释放软件输出不能保证功放物理断电。
+音频声明会在本会话的维护、其他配置应用、stop后保留；正常关闭或租约到期后清除。新固件只检查当前已声明屏幕/舵机及GPIO，不因未使用的持久定义拒绝。修改接线前进入维护并确认、断电换线；音频I2S初始化/流出错不是实物在场探测。sd=-1时释放软件输出不能保证功放物理断电。
 
 ### AudioClip：统一格式和文件/网络边界
 
@@ -152,7 +188,7 @@ URL默认format="wav"，只接受严格WAV。原始PCM应明确format="pcm_s16le
 
 ## 简短set接口、多外设与图片帧率
 
-SDK0.4.1新增 `display.set()`、`servo.set()` 和 `robot.start()`，这些旧功能兼容固件0.4.0；新增音频需要固件0.5.0。先audio/display/servo.set配置映射，再start，之后设置digital/analog/pwm模式并执行动作；set会进入并保持维护，start本身不移动舵机。
+SDK0.4.1新增的 `display.set()`、`servo.set()`和 `robot.start()`继续兼容固件0.4.0，音频仍需固件0.5.0。SDK0.12.0在固件声明 `session_pin_claims`时改用原子会话配置，不主动进入维护、不写入set参数到NVS；旧固件仍保存配置并保持维护。`start()`负责必要的退出维护和初始化，本身不移动舵机。
 
 ```python
 from ai_robot import Robot
@@ -312,13 +348,13 @@ with Robot(port="COM4") as robot:
 
 数字输入还支持 `input_pullup`、`input_pulldown`。GPIO 必须先 setup；ADC 必须先设为 input。芯片专用、板载占用和已配置舵机引脚由固件拒绝。
 
-以上示例中的 GPIO12 只适用于它未被舵机等配置占用的情况。`servo.release` 仅停止脉冲；要把已配置的舵机引脚重新用于普通 GPIO，需要在维护模式下移除或更换该映射。
+以上GPIO12示例要求该脚未被当前程序声明的其他外设占用。`servo.release`在同一会话中只停止脉冲、保留声明；新的独立程序不受历史舵机定义影响，无需先删除保存映射。
 
 ## 舵机配置与换线
 
 原型舵机使用匹配电压和峰值电流的外部供电支路，非隔离方案按设计共地。不要从 GPIO 或开发板 3.3 V 稳压器供电。初次校准不安装受力连杆，不使用悬挂负载。
 
-换线顺序：进入维护并确认 → 断电换线 → 重上电仍为维护 → 通过 USB 更新配置 → 确认接线及校准后退出维护 → 显式发动作命令。`servo.configure` 会进入维护、保存映射并保持维护，不自动移动，也不能替代换线前的维护步骤。
+换线顺序：进入维护并确认 → 断电换线 → 重上电仍为维护 → 通过USB更新配置 → 确认接线及校准后退出维护 → 显式发动作命令。新固件 `servo.configure`先检查冲突、声明并保存该名称参数，保持原维护状态、不自动移动；旧固件仍进入维护并保存。软件配置不替代换线前的维护步骤。
 
 ```python
 with Robot(port="COM4") as robot:
@@ -360,13 +396,13 @@ except RequestTimeout as error:
     print(error)  # 先查询设备和实际状态，不盲目重复动作
 ```
 
-`heartbeat_interval=None` 只用于受控测试或自行管理租约的情况；长时间无命令会到期。任意学生网页和AI模块仍抛出 `UnsupportedCapability`；音频在旧固件不支持时也明确拒绝，不会模拟成功。屏幕接口在固件未声明display能力时也明确拒绝，不改写配置。
+`heartbeat_interval=None` 只用于受控测试或自行管理租约的情况；长时间无命令会到期。任意学生网页接口仍抛出 `UnsupportedCapability`；AI 由电脑经配置的网关访问。音频在旧固件不支持时明确拒绝，不会模拟成功。屏幕接口在固件未声明display能力时也明确拒绝，不改写配置。
 
 ## SPI 屏幕
 
 支持 `st7789_240x320`、`st7789_240x240` 和 `st7735s_128x160`。7针与8针ST7789共用相应控制器设置；8针有BLK并接GPIO时可调背光。SCK、MOSI、CS、DC、RST及可选BLK均可改为合法空闲GPIO，不能与舵机或系统资源冲突。参考接线为4、5、15、7、6，背光默认-1（无GPIO控制）。
 
-最短上手：在当前程序调用display.set填写屏幕型号及引脚；原tests/quick的兼容设置现读取项目可选config/hardware.json。示例公共模块会保存配置、退出维护并初始化屏幕；运行前应完成接线、供电及屏幕型号确认。结束时会话关闭，固件关闭显示并释放SPI及背光，配置保留。换屏、换线应先维护并断电。
+最短上手：在当前程序调用display.set填写屏幕型号及引脚，再start初始化；新固件只作本会话声明，未使用屏幕的程序可自由使用其参考GPIO。原tests/quick兼容设置可读取项目config/hardware.json，读取电脑预设本身不占脚。正常关闭会话后释放临时声明，历史持久定义保留。换屏、换线先维护并断电。
 
 完整SDK写法：
 
@@ -382,7 +418,7 @@ with Robot() as robot:
     robot.wait(5)
 ```
 
-`configure()`与`unconfigure()`保留原舵机映射，只修改屏幕配置，保持维护状态；不会自动初始化屏幕。`begin()`清黑屏并初始化，绘图前必须调用。`release()`关闭显示并释放运行资源，不删除保存的引脚配置；`unconfigure()`在维护中删除屏幕映射，才能让这些引脚重新用于GPIO等实验。保存映射后重启仍不自动点屏。
+新固件 `configure()`先检查并声明屏幕，再额外保存屏幕定义；`unconfigure()`清除当前屏幕声明和持久定义；两者保留舵机、保持原维护状态、不停无关输出。旧固件仍在维护中修改。`begin()`清黑屏并初始化，绘图前必须调用；新会话未声明屏幕时显式begin会按持久定义申请并检查冲突。`release()`关闭显示但保留同一会话声明；新的独立程序不受历史屏幕定义影响。明确启用开机页才保存所需屏幕并恢复显示。
 
 绘图颜色接受8种名称 `black/white/red/green/blue/yellow/cyan/magenta`、0～65535的RGB565整数，或每通道0～255的RGB元组（SDK转换为RGB565）。这与板载灯 `led.set()` 每通道0～32的限制不同，LED接口保持原样。
 

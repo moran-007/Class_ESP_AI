@@ -1,9 +1,10 @@
 """整屏图片发送测速；fps是电脑端上限，不是面板刷新率。无需舵机。"""
 import time
-from _board import Robot
+from ai_robot import Robot
 from PIL import Image
 
-robot = Robot(port="COM5")
+PORT = "AUTO"
+robot = Robot(port=PORT)
 try:
     # 位置参数顺序：SCK、MOSI、CS、DC、RST、BLK，不是排针排列顺序。
     robot.display.set(4, 5, 15, 7, 6, 16, panel="st7735s_128x160", fps=10)

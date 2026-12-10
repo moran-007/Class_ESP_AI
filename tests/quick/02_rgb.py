@@ -4,11 +4,17 @@ Date: 2026-11-08 16:53:48
 LastEditors: 陌
 LastEditTime: 2026-11-08 17:10:37
 '''
-"""直接运行：板载灯依次红、绿、蓝各 2 秒，结束后熄灭。"""
-from _board import connect
+"""板载 RGB 先亮黄灯，再亮自定义 RGB 和蓝灯，最后熄灭。"""
+from ai_robot import Robot
 
-with connect() as robot:
-    for color in ("yellow", (55,88,99), "blue"):
-        print("板载灯：", color)
-        robot.led.color(color)
-        robot.wait(2)
+PORT = "AUTO"
+
+with Robot(port=PORT) as robot:
+    robot.start()
+    robot.led.color("yellow")
+    robot.wait(2)
+    robot.led.set(red=18, green=28, blue=32)  # 原配色按比例缩放到 0～32。
+    robot.wait(2)
+    robot.led.color("blue")
+    robot.wait(2)
+    robot.led.off()

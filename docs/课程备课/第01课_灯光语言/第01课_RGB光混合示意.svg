@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">RGB三原色光的混合示意</title>
+  <desc id="desc">红绿混合黄，红蓝混合品红，绿蓝混合青，三种色光混合白。图用于解释光的叠加，不是SDK命名色支持表。</desc>
+  <defs>
+    <clipPath id="r"><circle cx="315" cy="272" r="164"/></clipPath>
+    <clipPath id="g"><circle cx="205" cy="428" r="164"/></clipPath>
+    <clipPath id="b"><circle cx="425" cy="428" r="164"/></clipPath>
+    <style>text{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#173047}.title{font-size:30px;font-weight:700}.head{font-size:25px;font-weight:700}.body{font-size:22px}.small{font-size:19px}.label{font-size:22px;font-weight:700;fill:white;paint-order:stroke;stroke:#142639;stroke-width:3px}</style>
+  </defs>
+  <rect width="1200" height="680" fill="#f4f8fc"/>
+  <text x="40" y="54" class="title">RGB：同一颗灯，也能组合出不同颜色的光</text>
+  <rect x="40" y="90" width="560" height="528" rx="22" fill="#102439"/>
+  <circle cx="315" cy="272" r="164" fill="#ed3048"/>
+  <circle cx="205" cy="428" r="164" fill="#24bd52"/>
+  <circle cx="425" cy="428" r="164" fill="#3058ec"/>
+  <g clip-path="url(#r)"><circle cx="205" cy="428" r="164" fill="#ffe14a"/><circle cx="425" cy="428" r="164" fill="#ef55da"/></g>
+  <g clip-path="url(#g)"><circle cx="425" cy="428" r="164" fill="#44dce5"/></g>
+  <g clip-path="url(#r)"><g clip-path="url(#g)"><circle cx="425" cy="428" r="164" fill="#ffffff"/></g></g>
+  <text x="278" y="183" class="label">R 红</text>
+  <text x="114" y="485" class="label">G 绿</text>
+  <text x="441" y="485" class="label">B 蓝</text>
+  <text x="212" y="321" class="label">黄</text>
+  <text x="371" y="321" class="label">品红</text>
+  <text x="304" y="490" class="label">青</text>
+  <text x="304" y="386" class="label">白</text>
+  <text x="640" y="148" class="head">先猜测，再看真实灯光</text>
+  <text x="640" y="204" class="body">红 + 绿 → 黄</text>
+  <text x="640" y="254" class="body">红 + 蓝 → 红蓝混光（品红）</text>
+  <text x="640" y="304" class="body">绿 + 蓝 → 青</text>
+  <text x="640" y="354" class="body">红 + 绿 + 蓝 → 白</text>
+  <text x="640" y="418" class="small">这是光的相加，不是颜料的混合。</text>
+  <text x="640" y="452" class="small">示意颜色不代表本批灯珠的实测光色。</text>
+  <text x="640" y="506" class="small">本课基础使用SDK支持的颜色名称；</text>
+  <text x="640" y="540" class="small">教师三通道演示可组合其他光色。</text>
+  <text x="640" y="574" class="small">本图不是color()可填写的名称表。</text>
+  <text x="40" y="652" class="small">教学示意：屏幕显示、灯珠差异和环境光会影响观察。请把真实观察记在任务单上。</text>
+</svg>

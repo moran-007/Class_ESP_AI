@@ -1,5 +1,7 @@
 # Standalone program protocol v1
 
+SDK 0.10.0 / 固件 0.9.0 保留本页 schema 1；自定义函数页、预置页和跨页后台变量使用新增 [schema 2 协议](program-pages-v2.md)。两者共用原USB管理入口，旧有限流程和末尾counter行为不变。
+
 0.7增加`display.counter`终端控件，schema_version仍为1，原0.6模型兼容。新控件另需`standalone_counter=true`；不具备此能力的固件不能执行。它是定时累加显示，不是通用变量/命名页面调度。
 
 SDK0.6.1增加begin/end同步预览录制，这是纯电脑端构建流程，**没有program.begin/end/cancel板端RPC**。录制最终仍生成本协议的schema1 Program并用原program.save保存；固件版本仍0.6.0。命名pages控件和动态变量不因录制而自动加入本协议。

@@ -1,7 +1,7 @@
 """直接运行：列出 ESP32 当前已连接的 Wi-Fi 和 IP，不接管屏幕。"""
 from ai_robot import Robot, RobotError
 
-PORT = "COM5"
+PORT = "AUTO"  # 有多个 USB 串口时填写实际端口。
 
 if __name__ == "__main__":
     try:

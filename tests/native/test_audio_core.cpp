@@ -122,9 +122,10 @@ void audio_capabilities_and_public_status_are_truthful() {
   require(found_adc && found_digital, "pin capabilities distinguish ADC from digital/PWM");
 }
 
-void configuration_requires_maintenance_and_is_transactional() {
+void configuration_is_transactional_without_implicit_maintenance() {
   FakeHardware h; Channel c(h);
-  c.error("audio.configure", kMapping, "MAINTENANCE_REQUIRED");
+  c.ok("audio.configure", kMapping);
+  require(!c.ok("device.status")["data"]["maintenance"].as<bool>(), "audio configuration does not enter maintenance");
   c.configure();
   auto info = c.info();
   require(info["data"]["configured"].as<bool>() && !info["data"]["active"].as<bool>(), "setting does not start audio");
@@ -308,7 +309,15 @@ void failed_cleanup_retains_ownership_until_recovery() {
     auto public_info = c.call("audio.info", "{}", "");
     require(public_info["data"]["active"].as<bool>() && public_info["data"]["configured"].as<bool>() &&
             !public_info["data"]["driver_ok"].as<bool>(), "failed cleanup cannot advertise inactive/free pins");
-    if (route != "audio.release") c.ok("session.open");
+    if (route != "audio.release") {
+      c.error("session.open", "{}", "HARDWARE_ERROR");
+      require(c.owner(42).find("audio") != std::string::npos, "a rejected new session retains the faulted owner");
+      h.audio_release_ok = true;
+      c.ok("session.open");
+      require(c.owner(42).empty(), "successful new-session cleanup releases old audio claims");
+      c.ok("gpio.setup", R"({"pin":42,"mode":"output"})");
+      continue;
+    }
     c.error("audio.stop", "{}", "HARDWARE_ERROR");
     require(c.info()["data"]["cleanup_required"].as<bool>(), "stop cannot clear an incomplete release");
     c.error("audio.begin", "{}", "HARDWARE_ERROR");
@@ -324,7 +333,7 @@ void failed_cleanup_retains_ownership_until_recovery() {
 int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests = {
     {"audio_capabilities_and_public_status_are_truthful", audio_capabilities_and_public_status_are_truthful},
-    {"configuration_requires_maintenance_and_is_transactional", configuration_requires_maintenance_and_is_transactional},
+    {"configuration_is_transactional_without_implicit_maintenance", configuration_is_transactional_without_implicit_maintenance},
     {"persisted_peripherals_and_audio_runtime_pins_cannot_conflict", persisted_peripherals_and_audio_runtime_pins_cannot_conflict},
     {"recording_is_exact_bounded_little_endian_and_half_duplex", recording_is_exact_bounded_little_endian_and_half_duplex},
     {"playback_validates_base64_offsets_and_drains_before_end", playback_validates_base64_offsets_and_drains_before_end},

@@ -1,0 +1,80 @@
+[
+  {
+    "lab": "knn",
+    "archive": "AI_Maker_KNN_Lab.zip",
+    "source_member": "AI_Maker_KNN_Lab/app.py",
+    "source_sha256": "79f227b0cf51d5c7237a7f195d8491cd43446b3335804a89cf75b3135ef9dfc5"
+  },
+  {
+    "lab": "sound",
+    "archive": "AI_Maker_Sound_Lab.zip",
+    "source_member": "AI_Maker_Sound_Lab/app.py",
+    "source_sha256": "16bd9855dc799c4dd585f57c03ad22dccaa9f8135e63b40f36c70ec00d571fdb"
+  },
+  {
+    "lab": "text",
+    "archive": "AI_Maker_Text_Lab_V1.1_RateLimit.zip",
+    "source_member": "AI_Maker_Text_Lab_V1.1/app.py",
+    "source_sha256": "1824ef22bac75d0fb2f0f1ccfbb1ca891b5fc47d31d75198dc2890c668664e10"
+  },
+  {
+    "lab": "knowledge",
+    "archive": "AI_Maker_Knowledge_Lab.zip",
+    "source_member": "AI_Maker_Knowledge_Lab/app.py",
+    "source_sha256": "cabf8fe4c78e277329ac69b06ea1e306e8d229b5017d8a4458ad65882861a10f"
+  },
+  {
+    "lab": "robot",
+    "archive": "AI_Maker_Robot_Lab.zip",
+    "source_member": "AI_Maker_Robot_Lab/app.py",
+    "source_sha256": "ba5baa431dd60d8e893ec951525d5681dcc9b793c230c4a64e7afe4d49b3b22a"
+  },
+  {
+    "lab": "agent",
+    "archive": "AI_Maker_Agent_Lab.zip",
+    "source_member": "AI_Maker_Agent_Lab/app.py",
+    "source_sha256": "b88c5535bdf57fa1651a35f87f0ab05caaf01b044d7c68a0cad3fc191433c70d"
+  },
+  {
+    "lab": "image",
+    "source_directory": "项目/AI_Maker_Multimodal_Lab",
+    "source_member": "AI_Maker_Multimodal_Lab/image_core.py",
+    "source_sha256": "b8044d7dd4552728097c1d10490d76f3b57a3986983f71a079acb8af93bd0100",
+    "adaptation": "Integrated with shared ai_robot SDK; image GUI created from provided core"
+  },
+  {
+    "lab": "evaluation",
+    "source_directory": "项目/AI_Maker_Evaluation_Lab",
+    "source_member": "AI_Maker_Evaluation_Lab/app.py",
+    "source_sha256": "bed2d38d8e0660666ae4cb712534bb463310737cc3efbbec50889fb28fee3789",
+    "adaptation": "Integrated with shared ai_robot SDK; image GUI created from provided core"
+  },
+  {
+    "lab": "vision",
+    "source_directory": "项目/AI_Maker_Vision_Lab",
+    "source_member": "AI_Maker_Vision_Lab/app.py",
+    "source_sha256": "508cb9cf3e6a2a53f910c035c73992d532b4a31673c89037b8f8222bee08326b",
+    "adaptation": "Integrated with shared ai_robot SDK; image GUI created from provided core"
+  },
+  {
+    "lab": "gesture",
+    "source_directory": "项目/AI_Maker_Gesture_Lab",
+    "source_member": "AI_Maker_Gesture_Lab/app.py",
+    "source_sha256": "113dfcf46c4dd981b8f4b22b1c18dc1e436a68b67203a3b65579f012fa6f03f5",
+    "adaptation": "Integrated with shared ai_robot SDK; image GUI created from provided core"
+  },
+  {
+    "lab": "multimodal",
+    "source_directory": "项目/AI_Maker_Multimodal_Lab",
+    "source_member": "AI_Maker_Multimodal_Lab/app.py",
+    "source_sha256": "da6461daecc49781017d0fa4eca6aa8e90199dc560c1c64a7b1fd13b2f6b2a4f",
+    "adaptation": "Integrated with shared ai_robot SDK; image GUI created from provided core"
+  },
+  {
+    "lab": "hardware",
+    "source_directory": "项目/AI_Maker_Hardware_Lab",
+    "source_member": "AI_Maker_Hardware_Lab/app.py",
+    "source_sha256": "24c9524175050eacc9892bacf8aeb758b8cac19074ae85287e4bb68cb50253fd",
+    "adaptation": "Integrated with shared ai_robot SDK; image GUI created from provided core"
+  }
+]

@@ -373,6 +373,22 @@ void corrupt_page_slot_enters_maintenance_without_motion() {
             "repaired metadata stays free of orphan startup across another reboot: " + fault);
   }
 }
+void failed_startup_save_does_not_claim_an_unused_saved_screen() {
+  PageHardware h; Channel c(h); c.open(); c.configure(); c.upload(project());
+  c.ok("session.close"); c.open();
+  const auto before = c.ok("config.get");
+  h.save_ok = false;
+  c.error("pages.startup", R"({"enabled":true,"id":"home"})", "STORAGE_ERROR");
+  auto after = c.ok("config.get");
+  std::string previous_data, current_data;
+  serializeJson(before["data"], previous_data); serializeJson(after["data"], current_data);
+  require(current_data == previous_data,
+          "failed startup save retains persistent definitions and runtime claims");
+  require(!c.info()["data"]["startup_enabled"].as<bool>() && h.begins == 0,
+          "failed enable cannot start a display or enable startup");
+  c.ok("gpio.setup", R"({"pin":4,"mode":"output"})");
+  h.save_ok = true;
+}
 }  // namespace
 
 int main() {
@@ -388,7 +404,8 @@ int main() {
       {"runtime_text_is_not_persisted_and_has_strict_bounds", runtime_text_is_not_persisted_and_has_strict_bounds},
       {"resume_failure_and_cleanup_failure_are_visible", resume_failure_and_cleanup_failure_are_visible},
       {"clear_is_maintenance_only_and_preserves_hardware_configuration", clear_is_maintenance_only_and_preserves_hardware_configuration},
-      {"corrupt_page_slot_enters_maintenance_without_motion", corrupt_page_slot_enters_maintenance_without_motion}};
+      {"corrupt_page_slot_enters_maintenance_without_motion", corrupt_page_slot_enters_maintenance_without_motion},
+      {"failed_startup_save_does_not_claim_an_unused_saved_screen", failed_startup_save_does_not_claim_an_unused_saved_screen}};
   size_t failed = 0;
   for (const auto& test : tests) {
     try { test.second(); std::cout << "PASS " << test.first << '\n'; }

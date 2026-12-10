@@ -248,7 +248,7 @@ class Audio:
         raise AttributeError(f'音频接口没有{name}方法')
 
     def set(self, bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel='left', volume=20):
-        """Configure runtime I2S GPIO, remain in maintenance; then robot.start().
+        """Claim runtime I2S GPIO, then robot.start() to initialize the bus.
 
         INMP441: BCLK/SCK=bclk, WS/LRCLK=ws, SD=data to din. MAX98357A:
         BCLK=bclk, LRC=ws, DIN=dout, SD/EN=sd. Microphone SD is DATA; amplifier
@@ -264,7 +264,8 @@ class Audio:
         assigned = [pin for pin in (bclk,ws,din,dout,sd) if pin != -1]
         if len(set(assigned)) != len(assigned): raise ValueError('I2S各信号IO不能重复；BCLK/WS由两个模块共享同一个定义即可')
         if din == -1 and dout == -1: raise ValueError('din和dout至少启用一个方向')
-        self._robot.maintenance.enter()
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is not True:
+            self._robot.maintenance.enter()
         result = self._robot._request('audio.configure', dict(bclk=bclk,ws=ws,din=din,dout=dout,sd=sd,mic_channel=mic_channel,volume=volume))
         self._start_requested = True
         return result

@@ -8,15 +8,17 @@ PORT = "AUTO"  # 只连接一块 USB 开发板时自动选；也可填 "COM5"。
 BUTTON_PIN = 2
 MAX_SECONDS = 20
 AUDIO_PINS = dict(bclk=42, ws=41, din=21, dout=40, sd=39, volume=20)
-CONFIG = Path(__file__).resolve().parents[2] / "config" / "ai.local.json"
+SCRIPT_DIR = Path(__file__).resolve().parent
+CONFIG = SCRIPT_DIR / "ai.local.json"
 
 
 def load_config():
     try:
-        config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+        source = CONFIG if CONFIG.is_file() else SCRIPT_DIR / "../../config/ai.local.json"
+        config = json.loads(source.read_text(encoding="utf-8-sig"))
         return config["url"], config["device_id"], config["token"]
     except FileNotFoundError:
-        raise SystemExit("请复制 config/ai.example.json 为 config/ai.local.json，再填写设备 ID 和 Token。") from None
+        raise SystemExit("请填写 ai.local.json，可放在脚本旁或工程 config 目录。") from None
     except (KeyError, TypeError, ValueError, RecursionError):
         raise SystemExit("AI 配置格式不对，请参考 config/ai.example.json。") from None
     except OSError:

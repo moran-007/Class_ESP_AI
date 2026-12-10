@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="920" viewBox="0 0 1280 920" role="img" aria-labelledby="title desc">
+  <title id="title">第一课硬件部件识别与控制路径示意</title>
+  <desc id="desc">上方为USB、主控、RGB、GPIO、供电五项部件识别卡，不代表真实板的位置。下方为电脑Python、SDK、USB、板端固件、RGB的控制路径。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8Z" fill="#35628b"/></marker>
+    <style>text{font-family:'Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#173047}.title{font-size:30px;font-weight:700}.head{font-size:23px;font-weight:700}.body{font-size:20px}.small{font-size:18px}.card{fill:white;stroke:#aac4d8;stroke-width:2}.line{fill:none;stroke:#35628b;stroke-width:3;marker-end:url(#arrow)}</style>
+  </defs>
+  <rect width="1280" height="920" fill="#f4f8fc"/>
+  <text x="44" y="56" class="title">在自己的教学板上找到这五项</text>
+  <text x="44" y="94" class="body">部件识别示意，非实物照片、非引脚位置图。真实位置和USB口由教师按本批板确认。</text>
+  <rect x="44" y="124" width="372" height="158" rx="16" class="card"/>
+  <text x="65" y="162" class="head">① 数据USB口与线</text>
+  <text x="65" y="202" class="body">连接电脑，传送控制指令。</text>
+  <text x="65" y="236" class="body">电源灯亮≠数据通信已成功。</text>
+  <rect x="454" y="124" width="372" height="158" rx="16" class="card"/>
+  <text x="475" y="162" class="head">② 主控区域：ESP32-S3</text>
+  <text x="475" y="202" class="body">运行板端固件，接收和执行。</text>
+  <text x="475" y="236" class="body">芯片可能位于模块屏蔽罩内。</text>
+  <rect x="864" y="124" width="372" height="158" rx="16" class="card"/>
+  <text x="885" y="162" class="head">③ 可控RGB灯</text>
+  <text x="885" y="202" class="body">按程序改变颜色。</text>
+  <text x="885" y="236" class="body">与常亮电源指示灯区分。</text>
+  <rect x="250" y="306" width="372" height="158" rx="16" class="card"/>
+  <text x="271" y="344" class="head">④ GPIO接口</text>
+  <text x="271" y="384" class="body">后续连接按钮、传感器与模块。</text>
+  <text x="271" y="418" class="body">本课不记编号、不外接、不触碰。</text>
+  <rect x="658" y="306" width="372" height="158" rx="16" class="card"/>
+  <text x="679" y="344" class="head">⑤ 供电关系</text>
+  <text x="679" y="384" class="body">本课由电脑经数据USB供电。</text>
+  <text x="679" y="418" class="body">不加外部电源，不带电改接线。</text>
+  <text x="44" y="522" class="title">一条颜色指令怎样到达真实的灯？</text>
+  <rect x="44" y="552" width="400" height="124" rx="16" fill="#e4efff" stroke="#86abd6" stroke-width="2"/>
+  <text x="66" y="588" class="head">电脑</text>
+  <text x="66" y="626" class="body">Python程序 → SDK工具</text>
+  <text x="66" y="655" class="small">写规则；把要求整理成通信指令。</text>
+  <path d="M446 614 H590" class="line"/>
+  <text x="468" y="590" class="body">数据USB</text>
+  <text x="465" y="650" class="small">通信 + 供电</text>
+  <rect x="610" y="552" width="626" height="124" rx="16" fill="#e7f6ed" stroke="#88b79d" stroke-width="2"/>
+  <text x="632" y="588" class="head">教学板</text>
+  <text x="632" y="626" class="body">固件接收并执行 → RGB硬件 → 灯光结果</text>
+  <text x="632" y="655" class="small">固件预先装在板内；效果由本人观察。</text>
+  <rect x="44" y="708" width="1192" height="112" rx="16" class="card"/>
+  <text x="65" y="748" class="head">本课的输入 → 处理 → 输出</text>
+  <text x="65" y="788" class="body">你事先输入规则 → 程序按顺序安排 → 灯光输出。今天还没有按钮或传感器实时输入。</text>
+  <text x="44" y="866" class="body">Python在电脑运行；拔线后这份程序不会自动留在板内继续跑。实际部件位置请回到本人实物确认。</text>
+</svg>

@@ -22,12 +22,14 @@ from .audio import Audio
 from .program import Programs
 from .wifi import Wifi
 from .voice import RobotVoice
+from .clock import Clock
+from .sd import Sd
 
 MAX_LINE = 4096
 PROTOCOL_VERSION = 1
 FAMILY = "ai-maker-s3"
 READ_ONLY_OPS = frozenset({"device.info", "device.status", "pins.list", "config.get",
-                           "program.info", "pages.info", "audio.info", "wifi.status"})
+                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status", "sd.status"})
 
 
 def _integer(value: int, label: str, minimum: int, maximum: int) -> int:
@@ -97,6 +99,8 @@ class Robot:
         self.audio = Audio(self)
         self.program = Programs(self)
         self.wifi = Wifi(self)
+        self.clock = Clock(self)
+        self.sd = Sd(self)
         self.web = _Unavailable("student_web")
         self.ai = RobotVoice(self)
         try:
@@ -159,69 +163,73 @@ class Robot:
 
     def _request(self, op: str, args: dict[str, Any] | None = None, *, closing: bool = False) -> dict[str, Any]:
         with self._lock:
-            if self._closed or (self._closing and not closing):
-                raise ConnectionLostError("连接已经关闭")
-            if self._fault is not None and not closing:
-                raise ConnectionLostError("心跳或通信已失败，请显式重新连接") from self._fault
-            if self._read_only and op not in READ_ONLY_OPS:
-                raise UnsupportedCapability("只读 USB 连接不能修改配置或控制输出")
-            record_ticket = self.program._prepare_record_request(op, {} if args is None else args)
-            self._counter += 1
-            request_id = f"r{self._counter}"
-            payload = {
-                "kind": "request", "protocol_version": PROTOCOL_VERSION,
-                "request_id": request_id, "session_id": self._session,
-                "op": op, "args": {} if args is None else args,
-            }
-            # Saved flows are bounded in UTF8 bytes; escaping every Chinese
-            # character would expand valid 3072-byte programs beyond JSONL.
-            encoded = json.dumps(payload, ensure_ascii=op not in ("program.save", "wifi.connect"), separators=(",", ":"), allow_nan=False).encode("utf-8")
-            if len(encoded) > MAX_LINE:
-                raise ValueError("请求超过协议单行 4096 字节限制")
-            deadline = time.monotonic() + self._timeout
-            try:
-                self._transport.write(encoded + b"\n")
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise RequestTimeout(f"请求 {request_id} ({op}) 超时；动作可能已执行，不会自动重发")
-                    chunk = self._transport.read(256, remaining)
-                    if not isinstance(chunk, bytes):
-                        raise ProtocolError("Transport.read 必须返回 bytes")
-                    if not chunk:
+            return self._request_locked(op, args, closing=closing)
+
+    def _request_locked(self, op: str, args: dict[str, Any] | None = None, *, closing: bool = False) -> dict[str, Any]:
+        """Execute one request while the caller holds the USB request lock."""
+        if self._closed or (self._closing and not closing):
+            raise ConnectionLostError("连接已经关闭")
+        if self._fault is not None and not closing:
+            raise ConnectionLostError("心跳或通信已失败，请显式重新连接") from self._fault
+        if self._read_only and op not in READ_ONLY_OPS:
+            raise UnsupportedCapability("只读 USB 连接不能修改配置或控制输出")
+        record_ticket = self.program._prepare_record_request(op, {} if args is None else args)
+        self._counter += 1
+        request_id = f"r{self._counter}"
+        payload = {
+            "kind": "request", "protocol_version": PROTOCOL_VERSION,
+            "request_id": request_id, "session_id": self._session,
+            "op": op, "args": {} if args is None else args,
+        }
+        # Saved flows are bounded in UTF8 bytes; escaping every Chinese
+        # character would expand valid 3072-byte programs beyond JSONL.
+        encoded = json.dumps(payload, ensure_ascii=op not in ("program.save", "wifi.connect"), separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if len(encoded) > MAX_LINE:
+            raise ValueError("请求超过协议单行 4096 字节限制")
+        deadline = time.monotonic() + self._timeout
+        try:
+            self._transport.write(encoded + b"\n")
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RequestTimeout(f"请求 {request_id} ({op}) 超时；动作可能已执行，不会自动重发")
+                chunk = self._transport.read(256, remaining)
+                if not isinstance(chunk, bytes):
+                    raise ProtocolError("Transport.read 必须返回 bytes")
+                if not chunk:
+                    continue
+                for line in self._lines(chunk):
+                    try:
+                        response = json.loads(line.decode("utf-8"))
+                    except (ValueError, UnicodeError):
+                        continue  # ROM startup messages are not protocol frames.
+                    if not isinstance(response, dict) or response.get("kind") != "response":
                         continue
-                    for line in self._lines(chunk):
-                        try:
-                            response = json.loads(line.decode("utf-8"))
-                        except (ValueError, UnicodeError):
-                            continue  # ROM startup messages are not protocol frames.
-                        if not isinstance(response, dict) or response.get("kind") != "response":
-                            continue
-                        if response.get("request_id") != request_id:
-                            continue
-                        if type(response.get("protocol_version")) is not int or response["protocol_version"] != PROTOCOL_VERSION:
-                            raise ProtocolError("响应协议版本不兼容")
-                        if type(response.get("ok")) is not bool or not isinstance(response.get("code"), str):
-                            raise ProtocolError("响应缺少合法的 ok/code")
-                        if not response["ok"]:
-                            message = response.get("message", "设备拒绝请求")
-                            if not isinstance(message, str):
-                                raise ProtocolError("错误响应 message 必须是字符串")
-                            raise DeviceError(response["code"], message, request_id)
-                        if response["code"] != "OK" or not isinstance(response.get("data"), dict):
-                            raise ProtocolError("成功响应必须包含 code=OK 和 data 对象")
-                        self.program._commit_record_request(record_ticket)
-                        return response["data"]
-            except (DeviceError, RequestTimeout, ProtocolError) as exc:
-                self.program._record_failure(exc)
-                raise
-            except Exception as exc:
-                self.program._record_failure(exc)
-                self._fault = exc
-                raise ConnectionLostError("USB 通信失败，执行结果可能未知；不会自动重连或重发动作") from exc
-            except BaseException as exc:
-                self.program._record_failure(exc)
-                raise
+                    if response.get("request_id") != request_id:
+                        continue
+                    if type(response.get("protocol_version")) is not int or response["protocol_version"] != PROTOCOL_VERSION:
+                        raise ProtocolError("响应协议版本不兼容")
+                    if type(response.get("ok")) is not bool or not isinstance(response.get("code"), str):
+                        raise ProtocolError("响应缺少合法的 ok/code")
+                    if not response["ok"]:
+                        message = response.get("message", "设备拒绝请求")
+                        if not isinstance(message, str):
+                            raise ProtocolError("错误响应 message 必须是字符串")
+                        raise DeviceError(response["code"], message, request_id)
+                    if response["code"] != "OK" or not isinstance(response.get("data"), dict):
+                        raise ProtocolError("成功响应必须包含 code=OK 和 data 对象")
+                    self.program._commit_record_request(record_ticket)
+                    return response["data"]
+        except (DeviceError, RequestTimeout, ProtocolError) as exc:
+            self.program._record_failure(exc)
+            raise
+        except Exception as exc:
+            self.program._record_failure(exc)
+            self._fault = exc
+            raise ConnectionLostError("USB 通信失败，执行结果可能未知；不会自动重连或重发动作") from exc
+        except BaseException as exc:
+            self.program._record_failure(exc)
+            raise
 
     def get_info(self) -> dict[str, Any]:
         info = self._request("device.info")
@@ -235,14 +243,11 @@ class Robot:
 
     def setwifi(self, name: str, password: str, *, progress: bool = True) -> dict[str, Any]:
         """Provision Wi-Fi, reporting progress to stdout unless disabled."""
-        return self.wifi._connect_and_wait(name, password, progress=progress)
+        return self.wifi.provision(name, password, progress=progress)
 
     def listwifi(self) -> list[dict[str, str]]:
         """Return the board's current Wi-Fi network and IPv4, or an empty list."""
-        status = self.wifi.status()
-        if status["state"] != "connected" or not status["ip"]:
-            return []
-        return [{"ssid": status["ssid"], "ip": status["ip"]}]
+        return self.wifi.list_connected()
 
     def clearwifi(self) -> dict[str, Any]:
         """Forget the board's saved Wi-Fi credentials and close its Wi-Fi link."""
@@ -282,6 +287,71 @@ class Robot:
 
     def stop(self) -> dict[str, Any]:
         return self._request("outputs.stop")
+
+    def restore_defaults(self, *, keep_wifi: bool = False, boot_original: bool = False) -> dict[str, Any]:
+        """Clear course data and reboot, optionally selecting the recovery image.
+
+        keep_wifi preserves only saved networking. boot_original requests the
+        installed original teaching image; its capability does not guarantee
+        that a valid image is present. The firmware validates it before reset.
+        Success, timeout or a malformed reply closes this connection locally;
+        reconnect explicitly after reboot. This operation is never retried.
+        """
+        if type(keep_wifi) is not bool or type(boot_original) is not bool:
+            raise ValueError("keep_wifi/boot_original 必须是布尔值")
+        disconnect = False
+        try:
+            # Match RobotVoice.record_start's order: voice state, then USB.
+            # Hold both until the device has replied and this instance is
+            # marked closed, so capture or a heartbeat cannot follow reboot.
+            with self.ai._recording_lock:
+                with self._lock:
+                    if self._closed or self._closing:
+                        raise ConnectionLostError("连接已经关闭")
+                    if self._fault is not None:
+                        raise ConnectionLostError("心跳或通信已失败，请显式重新连接") from self._fault
+                    if self._read_only:
+                        raise UnsupportedCapability("只读 USB 连接不能恢复出厂设置")
+                    capabilities = self._info.get('capabilities', {})
+                    if capabilities.get('restore_defaults') is not True:
+                        raise UnsupportedCapability("当前固件不支持 restore_defaults")
+                    if boot_original and capabilities.get('recovery_boot') is not True:
+                        raise UnsupportedCapability("当前固件不支持启动原始教学固件")
+                    if self.program._recording is not None or self.program._beginning:
+                        raise ValueError("请先结束或取消程序录制，再恢复出厂设置")
+                    if self.ai._recording is not None or self.ai._talking:
+                        raise ValueError("请先结束语音录制或回复，再恢复出厂设置")
+                    try:
+                        result = self._request_locked('device.restore_defaults',
+                            dict(keep_wifi=keep_wifi, boot_original=boot_original))
+                    except DeviceError:
+                        # An explicit refusal has not scheduled reboot. Keep
+                        # the connection usable to inspect or repair the cause.
+                        raise
+                    except BaseException:
+                        disconnect = True
+                        raise
+                    else:
+                        disconnect = True
+                        expected = dict(restored=True, keep_wifi=keep_wifi,
+                                        boot_original=boot_original, reboot_scheduled=True)
+                        if set(result) != set(expected) or any(type(result[key]) is not bool or
+                                result[key] is not value for key, value in expected.items()):
+                            raise ProtocolError("恢复出厂设置回执无效；设备可能已重启，请显式重新连接")
+                        return result
+                    finally:
+                        if disconnect:
+                            self._closing = True
+                            self._closed = True
+                            self._session_open = False
+                            self._stop.set()
+        finally:
+            if disconnect:
+                try:
+                    self._transport.close()
+                finally:
+                    if self._thread is not None and self._thread is not threading.current_thread():
+                        self._thread.join(self._timeout + 1.0)
 
     def start(self) -> dict[str, Any]:
         """Finish set() and initialize requested screen/audio; never move servos.
@@ -352,9 +422,13 @@ class Robot:
                     # lease without depending on this final request.
                     pass
         finally:
-            self._session_open = False
-            self._closed = True
-            self._transport.close()
+            with self._lock:
+                # Restore may have closed locally while this close() waited
+                # for a recording lock. Do not close its transport twice.
+                if not self._closed:
+                    self._session_open = False
+                    self._closed = True
+                    self._transport.close()
 
     def __enter__(self) -> Robot:
         return self
@@ -441,6 +515,8 @@ class _PWM:
     def write(self, pin: int, duty: int) -> dict[str, Any]:
         return self._robot._request("pwm.write", {"pin": _integer(pin, "pin", 0, 48), "duty": _integer(duty, "duty", 0, 100)})
 
+    set_duty = write
+
 
 class _Config:
     def __init__(self, robot: Robot): self._robot = robot
@@ -470,22 +546,30 @@ class _Servo:
             min_pulse_us: int = 1000, max_pulse_us: int = 2000) -> dict[str, Any]:
         """Set a servo signal pin; default SG90 classroom preset, no movement.
 
-        Equivalent to configure(name, pin, ...), with the classroom pulse preset.
-        Set all devices, then robot.start(), then servo.move(name, angle).
+        On session_pin_claims firmware the mapping lasts for this session;
+        configure() also saves a reusable definition. Older firmware keeps its
+        original persistence workflow. Call robot.start() before actions.
         Match independent power, common ground and calibration to your servo.
         """
-        return self.configure(name, pin, min_angle=min_angle, max_angle=max_angle,
-                              min_pulse_us=min_pulse_us, max_pulse_us=max_pulse_us)
+        return self._configure(name, pin, min_angle=min_angle, max_angle=max_angle,
+                               min_pulse_us=min_pulse_us, max_pulse_us=max_pulse_us,
+                               persist=False)
 
     def configure(
         self, name: str, pin: int, *, min_angle: int = 30, max_angle: int = 150,
         min_pulse_us: int = 500, max_pulse_us: int = 2500,
     ) -> dict[str, Any]:
-        """Save a mapping and remain in maintenance. Never move automatically.
+        """Save a mapping and claim this servo. Never move automatically.
 
-        Physical rewiring requires maintenance BEFORE power is disconnected.
-        This convenience method is not a substitute for that safety sequence.
+        Firmware with session_pin_claims validates conflicts atomically without
+        stopping other devices. Older firmware uses the maintenance workflow.
         """
+        return self._configure(name, pin, min_angle=min_angle, max_angle=max_angle,
+                               min_pulse_us=min_pulse_us, max_pulse_us=max_pulse_us,
+                               persist=True)
+
+    def _configure(self, name, pin, *, min_angle, max_angle,
+                   min_pulse_us, max_pulse_us, persist):
         _name(name)
         _integer(pin, "pin", 0, 48)
         _integer(min_angle, "min_angle", 0, 180)
@@ -494,13 +578,15 @@ class _Servo:
         _integer(max_pulse_us, "max_pulse_us", 500, 2500)
         if min_angle >= max_angle or min_pulse_us >= max_pulse_us:
             raise ValueError("角度及脉宽上下限必须严格递增")
-        self._robot.maintenance.enter()
-        current = self._robot.config.get()
-        config = copy.deepcopy(current["config"])
         item = {
             "name": name, "pin": pin, "min_angle": min_angle, "max_angle": max_angle,
             "min_pulse_us": min_pulse_us, "max_pulse_us": max_pulse_us,
         }
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+            return self._robot._request('servo.configure', {**item, 'persist': persist})
+        self._robot.maintenance.enter()
+        current = self._robot.config.get()
+        config = copy.deepcopy(current["config"])
         servos = config["servos"]
         for index, existing in enumerate(servos):
             if existing["name"] == name:
@@ -544,6 +630,9 @@ class _LED:
     def off(self) -> dict[str, Any]:
         return self._robot._request("led.off")
 
+    set_color = color
+    set_rgb = set
+
 
 class _Display:
     """One configurable ST77xx SPI panel; replies are not optical feedback."""
@@ -581,7 +670,9 @@ class _Display:
 
         fps=1..60 limits PC display.image() frame starts; None means no added
         limit. It does not set panel scan rate or guarantee transfer throughput.
-        Existing configure() remains available with its original contract.
+        On session_pin_claims firmware this claims wiring only for this session;
+        configure() explicitly saves it. Older firmware retains its saved-config
+        and maintenance workflow.
         """
         values = dict(sck=sck, mosi=mosi, cs=cs, dc=dc, rst=rst, backlight=backlight)
         seen = {key for key, value in values.items() if value is not None}
@@ -600,7 +691,8 @@ class _Display:
             _integer(fps, 'fps（整屏图片发送上限）', 1, 60)
         defaults = dict(sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1)
         values = {k: defaults[k] if v is None else v for k, v in values.items()}
-        result = self.configure(panel, **values, rotation=rotation, invert=invert, brightness=brightness)
+        result = self._configure(panel, **values, rotation=rotation, invert=invert,
+                                 brightness=brightness, persist=False)
         self._start_requested = True
         self._fps = fps
         self._last_frame_at = None
@@ -630,7 +722,17 @@ class _Display:
         cs: int = 15, dc: int = 7, rst: int = 6, backlight: int = -1,
         rotation: int = 1, invert: bool | None = None, brightness: int | None = None,
     ) -> dict[str, Any]:
-        """Save screen wiring in maintenance; never initialize or draw yet."""
+        """Save and claim screen wiring; never initialize or draw yet.
+
+        New firmware checks conflicts before changing any output. Older firmware
+        requires the original maintenance workflow.
+        """
+        return self._configure(panel, sck=sck, mosi=mosi, cs=cs, dc=dc, rst=rst,
+                               backlight=backlight, rotation=rotation, invert=invert,
+                               brightness=brightness, persist=True)
+
+    def _configure(self, panel, *, sck, mosi, cs, dc, rst, backlight,
+                   rotation, invert, brightness, persist):
         self._check()
         if not isinstance(panel, str) or panel not in self._PANELS:
             raise ValueError("panel 须为 st7789_240x320/st7789_240x240/st7735s_128x160")
@@ -651,16 +753,23 @@ class _Display:
         _integer(brightness, "brightness", 0, 100)
         if backlight == -1 and brightness != 100:
             raise ValueError("未连接 GPIO 背光时 brightness 只能为100，不能调光")
+        display = {"panel": panel, **signals, "backlight": backlight,
+                   "rotation": rotation, "invert": invert, "brightness": brightness}
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+            return self._robot._request('display.configure', {**display, 'persist': persist})
         self._robot.maintenance.enter()
         current = self._robot.config.get()
         config = copy.deepcopy(current["config"])
-        config["display"] = {"panel": panel, **signals, "backlight": backlight,
-                             "rotation": rotation, "invert": invert, "brightness": brightness}
+        config["display"] = display
         return self._robot.config.apply(config, expected_revision=current["revision"])
 
     def unconfigure(self) -> dict[str, Any]:
-        """Remove only the display mapping and remain in maintenance."""
+        """Remove the display definition and claim, preserving other devices."""
         self._check()
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+            result = self._robot._request('display.unconfigure')
+            self._start_requested = False
+            return result
         self._robot.maintenance.enter()
         current = self._robot.config.get()
         config = copy.deepcopy(current["config"])
@@ -781,6 +890,13 @@ class _Display:
     def release(self) -> dict[str, Any]:
         self._check()
         return self._robot._request("display.release")
+
+    draw_text = text
+    draw_rect = rect
+    draw_line = line
+    draw_bitmap = bitmap
+    draw_image = image
+    set_brightness = brightness
 
 
 class _Unavailable:

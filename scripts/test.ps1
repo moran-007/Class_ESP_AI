@@ -17,6 +17,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Shared configuration or guide tests failed.' }
     & $Python -E -s -m unittest discover -s (Join-Path $projectRoot 'editor\tests') -v
     if ($LASTEXITCODE -ne 0) { throw 'Editor HTTP tests failed.' }
+    & $Python -E -s -m unittest discover -s (Join-Path $projectRoot 'tests\ai_labs') -v
+    if ($LASTEXITCODE -ne 0) { throw 'AI lab launcher, GUI or hardware coordination tests failed.' }
 } finally {
     $env:AI_MAKER_NATIVE = $previousNative
     $env:AI_MAKER_TEST_EXAMPLES = $previousExamples

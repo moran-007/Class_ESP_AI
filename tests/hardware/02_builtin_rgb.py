@@ -6,6 +6,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from ai_robot import Robot
 
 
 def main() -> int:
@@ -23,9 +24,6 @@ def main() -> int:
         return 0
     if not 1 <= args.cycles <= 10 or not 0.1 <= args.hold <= 30:
         parser.error("cycles must be 1..10 and hold must be 0.1..30 seconds")
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdk" / "python" / "src"))
-    from ai_robot import Robot
-
     report = {"port": args.port, "software_result": "running", "optical_confirmation": None, "commands": []}
     try:
         with Robot(port=args.port, timeout=3.0, heartbeat_interval=1.0) as robot:

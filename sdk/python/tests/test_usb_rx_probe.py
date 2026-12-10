@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import sys
 import unittest
 from unittest.mock import patch
 
@@ -34,11 +33,7 @@ class USBRegressionTests(unittest.TestCase):
         self.assertEqual(len(sent), 7)
         self.assertTrue(all(json.loads(line)["op"] == "device.info" for line in sent))
 
-    def test_sg90_short_script_uses_conservative_pulses_and_four_targets(self):
-        quick = ROOT / "tests/quick"
-        old_path = sys.path.copy()
-        self.addCleanup(lambda: setattr(sys, "path", old_path))
-        sys.path.insert(0, str(quick))
+    def test_portable_servo_example_uses_conservative_pulses(self):
         wire = ProcessTransport(os.environ["AI_MAKER_NATIVE"])
         self.addCleanup(wire.close)
         sent = []
@@ -49,11 +44,11 @@ class USBRegressionTests(unittest.TestCase):
         wire.write = record
         with patch("ai_robot.client.SerialTransport", return_value=wire), \
              patch.object(Robot, "wait", return_value=None), contextlib.redirect_stdout(io.StringIO()):
-            runpy.run_path(str(quick / "servo_sg90.py"), run_name="__main__")
-        config = next(r["args"]["config"] for r in sent if r["op"] == "config.apply")
-        self.assertEqual(config["servos"][0]["pin"], 14)
-        self.assertEqual((config["servos"][0]["min_pulse_us"], config["servos"][0]["max_pulse_us"]), (1000, 2000))
-        self.assertEqual([r["args"]["angle"] for r in sent if r["op"] == "servo.move"], [60, 90, 120, 90])
+            runpy.run_path(str(ROOT / "examples/portable/10_servo.py"), run_name="__main__")
+        servo = next(r["args"] for r in sent if r["op"] == "servo.configure")
+        self.assertEqual(servo["pin"], 14)
+        self.assertEqual((servo["min_pulse_us"], servo["max_pulse_us"]), (1000, 2000))
+        self.assertEqual([r["args"]["angle"] for r in sent if r["op"] == "servo.move"], [90])
         self.assertEqual(sent[-1]["op"], "session.close")
 
 

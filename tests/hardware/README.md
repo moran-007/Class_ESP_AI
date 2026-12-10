@@ -1,5 +1,41 @@
 # V0.3 使用入口
 
+## 电脑摄像头／图片识别与7P屏幕模块测试
+
+无SD卡的7P ST7789使用[独立模块测试说明](../modules/pc_vision_screen/README.md)。根目录`运行摄像头与屏幕测试.cmd`选择手势文字、手势图卡、图片分类文字或原图结果；默认COM5和原GPIO4/5/15/7/6、无BLK。仅本人选择真实运行时打开摄像头/屏幕，其他硬件测试保持原样。
+
+
+## SD 文件与媒体显示测试（当前 PCB）
+
+[06_sd_media.py](06_sd_media.py)需要同时安装本轮源码SDK和声明 `sd_files=true` 的教学固件；上一轮仅有 `sd_probe` 的版本仍不支持文件写入。按参考PCB默认4位SDMMC：CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5，20MHz；TFT为SCLK10/MOSI11/RST7/DC21/CS14/BL6，ST7789 240×320、rotation1。参数以文件开头实际IO为准，完整表见 [当前接线](../../docs/SD卡测试与接线.md)。
+
+```powershell
+python tests/hardware/06_sd_media.py --port COM12 --run
+```
+
+没有 `--run` 不连接。实际运行会在卡中新建唯一 `/ai_maker_test/<hex>` 目录，以独占新建方式写BMP、中文TXT和短WAV；已存在目录/文件拒绝，不覆盖、不删除、不格式化。资产留卡；上传按768字节有序分块并提交CRC32/长度，示例还逐个读回SHA256比较。异常保留部分文件，不自动重发，下次使用新目录。
+
+图片和文字通过SD→USB→电脑解码→USB→现有TFT接口显示；WAV仅显示名称/大小/时长，本轮不控制当前PCB Codec播声。无需Pillow或本机素材文件，不是脱机媒体播放。结束卸载和清理，失败保留owner；回执与人工画面结果分别记录，`physical_verified=False`保留。本轮软件、目标编译、板端及实物效果待 [验证记录](../../docs/verification.md) 分项更新。
+
+本轮只沿固定线路写卡和显示。软件释放不能切断PCB铜线，GPIO复用只做可行性判断，见 [PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)；不执行引脚重映射、1位/SPI切换或release后改普通输出。
+
+测试不包含现场拔插。文件操作/清理首次观察到CD拔卡后锁存 `NO_CARD`，重新插卡也不续用旧挂载，先成功release再mount；分阶段清理失败保留owner，release耗时补偿租约。未观察到的瞬间拔插不能保证检测，无卡/I/O异常可能留部分文件，不自动删除/重发；不把此保护当作热插拔无损或掉电恢复验收。
+
+<!-- sd-integration:hardware-entry:begin -->
+## SDMMC 只读测试（当前 PCB）
+
+新增 [05_sd.py](05_sd.py)，需要同时安装包含本次扩展的源码SDK和声明 `sd_probe=true` 的教学固件。当前PCB默认四位SDMMC：CLK1、CMD8、D0=13、D1=2、D2=9、D3=12、低有效CD5，20MHz；完整TFT/I²S等信号见 [SD卡测试与接线](../../docs/SD卡测试与接线.md)，勿混用旧PCB示例默认值。
+
+```powershell
+python tests/hardware/05_sd.py --port COM5 --run
+python tests/hardware/05_sd.py --port COM5 --run --status
+```
+
+不加 `--run` 不连接设备；`--run --status`仅查询缓存、不采样CD、不建立控制会话。普通测试建立控制会话，初始化卡、读取物理容量和首扇区CRC32后释放引脚；不挂载文件系统、不写卡、格式化或写NVS，也不刷固件。检查 `read_ok and cleanup_ok`，收到回执不等于通过，`physical_verified=False`保留。
+
+示例15秒仅为SDK等待上限，IDF同步调用没有本项目总deadline；超时不取消板端操作，status只是缓存，不能用旧报告证明本轮已结束或未执行，动作不自动重发。普通控制会话仍按现有规则接管板端Program；关闭测试不自动恢复被接管的流程。
+<!-- sd-integration:hardware-entry:end -->
+
 > 配置入口已统一：使用项目根目录 `配置硬件.cmd` 或 `config/hardware.json`。旧settings.py和_screen_settings.py只作兼容读取；下文相关旧配置操作以 `docs/统一配置与接线说明.md` 为准。
 
 当前开发板已更新为 **ai-maker-s3 0.3.0 教学固件**，COM5原生USB、GPIO48。屏幕信号可自定义，先修改 `_screen_settings.py` 再运行新屏幕脚本，详见 [屏幕说明](../../docs/屏幕测试与自定义引脚_V0.3.md)。下文诊断白灯属于历史，只有重新安装诊断固件后才能运行03。当前优先使用 [简易测试](../quick/README.md) 或根目录 `开始测试.cmd`。
@@ -35,7 +71,7 @@ python .\tests\hardware\03_led_diagnostic.py --port COM5 --run
 
 | 文件 | 用途 | 是否发送灯控制指令 |
 |---|---|---|
-| [01_device_status.py](01_device_status.py) | 查询版本、配置、可用引脚和状态 | 否；建立并关闭自己的会话 |
+| [01_device_status.py](01_device_status.py) | 查询版本、配置、可用引脚和状态 | 否；以只读方式查询 |
 | [02_builtin_rgb.py](02_builtin_rgb.py) | 红绿蓝或原项目状态颜色测试，可选超时测试 | 是，必须添加 `--run` |
 | [03_led_diagnostic.py](03_led_diagnostic.py) | 独立诊断固件的GPIO常高、RGB固定白色及关闭 | 是，必须添加 `--run` |
 

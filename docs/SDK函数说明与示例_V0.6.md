@@ -1,6 +1,180 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
-当前固件 0.8.0、源码 SDK 0.9.0，导入名 `ai_robot`，USB 协议 v1。本手册保留原文件名。[已发布附件](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.8.3) 还是 SDK 0.8.3。实机及软件验证见 [验证记录](verification.md)。
+## SDK0.17.0统一课堂、图像采集与模型训练
+
+| 接口 | 参数、返回与行为 |
+| --- | --- |
+| `open_lab(name='image',*,workspace=None)` / `open_labs(*,workspace=None)` | 主线程显式打开一个实验或图形选择窗口，关闭后返回；不主动打开设备。 |
+| `ImageTrainer(root=None,*,camera=0)` | 持有学习数据目录，省略root用当前目录AI_Maker_Training；构造不打开相机，with/close释放相机；add保存标注图像，capture采集，train导出同一课堂NPZ模型。 |
+| `trainer.add(image,label,*,source='import',group=None)` | 保存标注样本；图像输入复用图像Dataset要求，调用者仍拥有原图。 |
+| `trainer.capture(label,*,count=1,interval=.1,group=None,cancelled=None)` | 显式保存1～100帧，返回added/paths/group等字典，一次采集共用一个组；相机跨次复用，由with/close释放；取消保留已存样本。 |
+| `trainer.train(model_path,*,report_path=None,...)` | 训练并保存NPZ，返回report；支持原图像训练参数，report_path可输出JSON。 |
+| `Vision(camera=0,model_dir=None,*,image_model=None)` | 原接口兼容，指定课堂NPZ时用该模型做图像分类，无需固定图像权重；延迟加载。 |
+| `ai.capture()` | 无需模型取一张独立RGB图片，由调用者close。 |
+| `copy_examples(directory,*,overwrite=False)` | 复制SDK内32—51号示例，默认保留已有文件，返回实际复制的Path列表，不运行示例。 |
+
+完整最短程序、配置、参数、返回/错误、数据分组与拒识限制、安装镜像及验证状态见[可视化训练与统一SDK](可视化训练与统一SDK.md)。SDK自动安装所需Python库，不自动安装系统Tk/设备驱动或下载扩展模型；所有硬件动作仍由自己的程序决定。
+
+## SDK0.16.0直接Python识别函数与预览（本地未发布）
+
+| 接口 | 参数、返回与行为 |
+| --- | --- |
+| `Vision(camera=0,model_dir=None)` | 惰性加载的本地识别对象，无Robot/窗口依赖；循环复用，with/close释放自有模型与相机。 |
+| `ai.image(image=None,*,min_score=.65)` | 文件/PIL/Frame或默认相机一帧，返回label/name/score/accepted/reason/image等字典；静态捕获时间None。 |
+| `ai.gesture(*,min_score=.65,stable_frames=3)` | 最多9帧求连续稳定单手，未知/低分/陈旧拒识；name提供中文。 |
+| `recognize_image(image=None,*,camera=0,model_dir=None,min_score=.65)` | 一次调用并关闭模型/相机；循环推荐Vision。 |
+| `recognize_gesture(*,camera=0,model_dir=None,min_score=.65,stable_frames=3)` | 一次调用稳定手势并释放自有资源。 |
+| `ai.preview(result,*,title='AI识别预览')` | 首次显式调用打开电脑窗口，显示图像、类别、分数与拒识状态；关闭后False，不自动重开。只在主线程调用。 |
+| `ai.preview_wait(seconds=0)` | 0～3600秒内等待并处理窗口事件；Q/Esc/X退出返回False；须先preview。 |
+| `prepare_vision_models(directory=None)` / `check_vision_models(directory=None)` | 显式固定模型准备/只读SHA256检查；默认用户AI_Maker_Models目录，不自动下载或覆盖不同文件。 |
+
+结果image为调用者自有PIL RGB图片，用完close；拒识label=None，candidate不作为接受结果。用途、最短示例、所有字段/错误、依赖/限制及验证见[函数说明](Python识别函数.md)。识别与自己的if分支分开，不改变原Robot/robot.ai/USB API。
+
+## SDK0.14.0 AI学习与协同API（本地未发布）
+
+纯核心在电脑端运行，原`Robot/robot.ai/VoiceClient`保留。统一安装`./sdk/python ./labs`后用`python -m ai_maker_labs`启动十二GUI，算法可独立导入。声音额外依赖NumPy，基础导入不加载它。完整用途、最短代码、模型格式和所有教学函数见[AI实验与硬件协同](AI实验与硬件协同.md)，主机契约见[host-ai-v1](../protocols/host-ai-v1.md)。
+
+| 接口 | 参数、返回与行为 |
+| --- | --- |
+| `learning.knn.KNN(k=3)` | `fit(rows)`、`predict(adc)`返回类别/投票/邻居，`save/load`保存JSON；采样值0～4095，原三类与平票规则保留。 |
+| `learning.text.LocalModel(training=None)` | 本地朴素贝叶斯，`predict(text)`返回类别/权重/特征，`save/load`保存训练语句并重建；另有`rule/classify_prompt/parse_label/batch_prompt/parse_batch`。 |
+| `learning.sound` | `normalize_audio/from_audio_clip/extract`，11维KNN、`train_eval`、JSON存取；AudioClip的PCM16显式缩放，短音补零、长音截两秒。原算法合法K值保留。 |
+| `learning.image` | `Dataset/Extractor/Model/train/decide`，分组图像训练、ROI与拒识；NPZ兼容schema1/2，无pickle。 |
+| `learning.vision` | `Settings/ColorDetector/YoloDetector/to_perception`，原图坐标检测；HSV无置信分数，可选本地权重不自动下载。 |
+| `learning.gesture` / `gesture_camera` | 关键点特征、分组KNN与拒识；合成演示和可选真实MediaPipe输入分别标记。 |
+| `evaluation` / `evaluation_adapters` | 混淆矩阵、逐样本拒识、历史报告和已有KNN模型评价；未定义指标为None，来源显式声明。 |
+| `multimodal` | 结构化证据、模板摘要、文字网关提示与可选本机图像输入；不推断音画同步。 |
+| `hardware_learning` | ADC/声音/静态报告生成有限动作建议；不建立串口、不自动执行、不把历史报告变成实时帧。 |
+| `knowledge` | `retrieve(documents, question, top_k=3)`返回原文命中；`build_prompt/format_hits/offline_answer`与显式偏好校验，不是Embedding或自动长期记忆。 |
+| `planning` / `agent` | 严格JSON、离线计划、上下文和虚拟执行；Agent允许5工具、单轮最多4动作，不自主循环。 |
+| `lab_gateway.Gateway` | 复用现有VoiceClient，字符串返回兼容，保存`last_job_id`；`resume(job_id)`只恢复等待，取消不撤销服务器任务。 |
+| `HardwareBindings(...)` | 舵机逻辑名/限值、ADC引脚、screen、文字位置/亮度、可选交互`page_id/text_index`；不配置或抢占引脚。 |
+| `ActionExecutor(robot, *, bindings=None, allowed_tools=..., max_age=30)` | 只使用注入Robot，`prepare/preview`查询并整批检查；`execute(ticket, confirmed=True)`单次顺序执行，返回ExecutionReport；`invalidate/close`失效票据，close不关闭Robot。 |
+| `ExecutionReport.to_dict()` | `ok/steps/error/physical_verified=False`；步骤为未发送、已回执、失败、结果未知，不承诺目标达成或硬件事务回滚。 |
+| `ClassificationResult` | 类别、分数、分数语义、来源、模型；投票占比不当作校准概率。 |
+| `Frame/Detection/PerceptionResult/VisionProvider` | 有界原图像素、原图坐标框、有限分数及帧时间，`is_fresh()`检查时效；Provider实现`predict(frame)`，不隐式提供摄像头/模型。 |
+
+新增模块的逐项参数、最短示例、返回/错误、文件格式、依赖、限制与状态见[融合说明](新增实验融合说明.md)。
+
+配置、最短代码和返回示例见[开发指南本节](开发指南.md#ai-host-sdk)。`ValueError`表示格式/维度/模型种类、映射或票据不合法，缺能力抛`UnsupportedCapability`，会话丢失抛`ConnectionLostError`；执行中超时标unknown且停止后续，不重发。严格模型读取拒绝重复键、非有限值、过大文件/样本和错误维度；保存原子替换，保留合法旧格式。真实动作例32—37须显式`--run`；38只检查视觉契约。实现、自动化与实物结果分别记录，见[验证记录](verification.md)。
+
+## SD 测试文件 API 与媒体显示（本次未发布扩展）
+
+同时需要本轮源码SDK与固件 `sd_files=true`。默认GPIO为 `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`，固定4位、20MHz；TFT为 `SCLK10/MOSI11/RST7/DC21/CS14/BL6`，面板ST7789 240×320、rotation=1。完整最短代码见 [开发指南](开发指南.md#sd-文件写入与媒体显示本次未发布扩展)，逐板接线及复用边界见 [引脚说明](PCB引脚占用与复用说明.md)。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.sd.mount(*, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000)` | 参数规则同probe；成功后保持文件系统挂载和引脚声明，返回SD状态报告，检查 `filesystem_mounted`，不是用probe的首扇区 `read_ok` 代替挂载判断。失败不格式化。 |
+| `robot.sd.create_test_directory(name=None)` | 新建 `/ai_maker_test/<name>`，返回 `{"path":目录路径}`；省略名称由SDK生成32位UUID十六进制名称，显式名称为16～32个小写十六进制字符；已存在即拒绝。本会话只向自己新建的目录写文件。 |
+| `robot.sd.write_bytes(path, data)` | data为bytes，最多1MiB；只接受本会话新目录内合法ASCII文件名，以独占新建方式创建，不覆盖。最多768字节/块有序上传，提交验证长度与CRC32；返回 `path/bytes/size/crc32` 字典。 |
+| `robot.sd.write_text(path, text)` | 将str按UTF-8编码，不加BOM、不转换换行；其余同write_bytes，返回同结构。字节上限不是字符数上限。 |
+| `robot.sd.read_bytes(path)` | 读取合法测试命名空间路径，返回字节内容；不开放任意整卡路径。 |
+| `robot.sd.read_text(path)` | 读取并按UTF-8解码，返回文字；文件名仍用ASCII，内容可用中文。 |
+| `robot.sd.list_files(directory)` | 列出合法测试命名空间目录，返回 `[{"name":名称,"size":字节数,"directory":bool}, ...]`，分页每次8项、总上限256项；读取旧测试目录不授予对其写入权限。 |
+| `robot.sd.abort_upload()` | 关闭尚未提交的上传并保留部分文件，不删除；返回 `path/bytes/size`。没有活动上传时为 `path=""/bytes=0/size=0`。 |
+| `robot.sd.status()` / `release()` | status仍为无GPIO副作用的缓存查询；挂载时 `filesystem_mounted=True`，probe结束及卸载成功为False。release需要控制会话，成功卸载/清理，失败保留软件声明。 |
+
+文件路径限定 `/ai_maker_test/<name>/<filename>`；filename为1～64个ASCII字符，首字符为字母或数字，后续仅字母、数字、下划线、点和横线，禁止 `..`、多层子目录和其他整卡路径。文件操作都要求当前控制会话；只有status允许只读Robot。上传失败会abort关闭句柄并保留部分文件，不删除、不自动重发；再次执行使用新目录和新文件名。无能力/参数/回执问题分别抛 `UnsupportedCapability`、`ValueError`、`ProtocolError`；板端会话、路径、已存在文件、读写、长度/CRC32及清理错误通过 `DeviceError`报告，原文件不被覆盖。
+
+同一次挂载最多创建8个新目录，读取/列表文件上限为1MiB，目录列表总上限256项。挂载状态下 `filesystem_mounted=True/pins_claimed=True/cleanup_ok=True`可以同时成立：cleanup_ok表示没有清理故障，不表示已释放。`read_text()`使用严格UTF-8，非法编码抛 `UnicodeDecodeError`。常见板端错误为 `SD_NOT_MOUNTED`、`NO_CARD`、`FILE_EXISTS`、`FILE_NOT_FOUND`、`SD_DIRECTORY_LIMIT`、`SD_UPLOAD_ACTIVE/SD_UPLOAD_REQUIRED`、`SD_OFFSET_MISMATCH`、`SD_SIZE_MISMATCH`、`SD_CRC_MISMATCH`、`SD_IO_ERROR`；挂载阶段另可能报告 `SD_MOUNT_FAILED`，具体状态见SD报告error。
+
+文件操作/清理通过CD首次观察到拔卡后锁存 `NO_CARD`，卡重新插入也拒绝继续旧挂载；先成功 `release()`再 `mount()`建立新的SD挂载生命周期，旧目录不会因此恢复写授权。文件系统、主机、GPIO分阶段清理，失败保留owner，清理重试不复用已消费的旧卡上下文；release同步耗时同样补偿租约。此机制不保证识别未被观察到的瞬间拔插，不保证热插拔无损或掉电恢复；异常时可能留部分文件，不自动删除或重发。status是缓存，不能用其旧报告证明卡当前仍在槽内。
+
+示例 [31_sd_media.py](../examples/portable/31_sd_media.py) 与 [06_sd_media.py](../tests/hardware/06_sd_media.py)在卡中保存BMP/TXT/WAV，读回SHA256比较后，通过电脑解码和现有 `display.bitmap/text` 显示图片、中文文字、音频名称/大小/时长；不依赖Pillow，不进行Codec声音播放，也不是脱机媒体执行。数据保留在新测试目录。没有删除/格式化/1位或SPI切换/任意GPIO复用/固化SD指令。软件实现、自动化、目标编译、板端与人工显示分开记录，结果以各分支记录为准，见 [验证记录](verification.md)；`physical_verified=False`保留。
+
+媒体演示辅助函数位于 `ai_robot.sd_media`，直接导入模块不会连接设备或写卡：
+
+| 辅助函数 | 参数、返回与限制 |
+|---|---|
+| `test_assets()` | 无参数，返回 `{文件名:bytes}`：64×48彩色 `test.bmp`、中文UTF-8 `notice.txt`、0.4秒/16000Hz/单声道PCM16 `tone.wav`，内容在内存生成，不保存本机素材。 |
+| `decode_test_bmp(payload)` | payload为bytes，返回 `(width,height,RGB565大端字节)`。只接受宽高1～320、24位无压缩、40字节DIB且没有调色板的正高度BMP，并校验长度与行填充；不支持JPEG/PNG或任意BMP变种，非法输入抛ValueError。 |
+| `run_media_test(robot, *, sd_pins=None, display_pins=None, hold_seconds=3)` | 使用已连接Robot；默认参数为当前PCB完整SD/TFT接线，建议换板时显式传完整字典。hold_seconds为0～60的有限秒数。需sd_files、display_bitmap、session_pin_claims能力；执行新目录写卡、读回SHA256、列表、图片/文字/音频元数据显示，最后卸载SD和停止屏幕驱动。返回含passed、directory、files、listing、audio、display及清理回执的报告；失败抛异常，保留测试资产，不返回虚假passed。屏幕声明由会话退出继续清理，不调用会写NVS的display.unconfigure。 |
+
+辅助函数的 `passed=True`只表示上述软件检查与驱动命令完成，`display.state="commanded"/physical_verified=False`保持原义；WAV元数据的 `playback_performed=False`表示没有声音播放。屏幕显示后默认等待3秒再清理，实际画面需人工确认。
+
+## SDMMC 只读探测 API（本次未发布扩展）
+
+需要本次源码 SDK 及声明 `sd_probe=true` 的教学固件。当前 PCB 以参考项目 `hardware_pins.h` 为准：SD 四位 `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`；屏幕使用 `SCLK10/MOSI11/RST7/DC21/CS14/BL6`。完整接线及最短程序见 [SD指南](开发指南.md#sd-卡只读探测本次未发布扩展) 和 [PCB测试配置](SD卡测试与接线.md)。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.sd.probe(*, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000)` | 控制会话内单次探测；六根总线 GPIO 须为互异、有效且非保留的整数，CD同样互异，实际未接检测时才允许 `cd=-1`；频率为整数400～20000kHz，固定四位。卡检测低有效；卡初始化后用DMA内存读第0扇区、算CRC32并释放引脚；返回下述报告，不写卡、不挂载文件系统、不保存配置。 |
+| `robot.sd.status()` | 无参数；读取上次缓存报告，不刷新CD或操作GPIO，可用于只读Robot。 |
+| `robot.sd.release()` | 无参数；控制会话内重试释放SDMMC和遗留GPIO，成功返回更新报告；失败抛 `DeviceError(code="HARDWARE_ERROR")`并保留故障占用，可查询status，不能复用相关引脚。 |
+
+三者返回字典：`tested:bool`、`present:bool|None`、`initialized/read_ok/cleanup_ok/pins_claimed:bool`、`card_type`、`capacity_bytes:uint64`、`sector_size:uint32`、`sector0_crc32:uint32`、`error:str`、`pins`、`frequency_khz`、`bus_width=4`、`filesystem_mounted:bool`、`physical_verified=False`。probe结果的 `filesystem_mounted=False`，本轮文件扩展的挂载状态可为True，卸载成功为False。容量指物理卡，不能当成FAT可用空间；CRC32未与已知值比较时不能当成整卡内容验收。无卡或底层读失败通过报告的 `error` 表示，必须 `read_ok and cleanup_ok` 才算本次自动探测通过。
+
+缺能力抛 `UnsupportedCapability`；SDK非法参数抛 `ValueError`；无效回执抛 `ProtocolError`；板端非法参数、会话、维护或占用问题返回 `DeviceError`，冲突不改已有配置。报告故障码为 `NO_CARD/SD_HOST_FAILED/SD_SLOT_FAILED/SD_INIT_FAILED/DMA_ALLOCATION_FAILED/SD_READ_FAILED/SD_CLEANUP_FAILED`。同步探测可能持续数秒，示例的 `timeout=15`只是SDK等待上限，IDF同步调用没有本项目统一总deadline。超时不表示取消，板端可能仍在执行；status是缓存，旧报告不能证明本轮完成或未执行，动作不自动重试。只读连接不能执行probe/release，动作录制及保存Program也不包含SD指令。
+
+可复制程序：[30_sd_probe.py](../examples/portable/30_sd_probe.py)；命令行硬件检查：[05_sd.py](../tests/hardware/05_sd.py)。上一轮probe-only固件的 `sd_files=false` 不提供文件接口，本轮 `sd_files=true`另见上节；probe本身保持只读。格式化和热插拔服务仍未提供。探测的实现、自动化检查与实物确认分别见 [验证记录](verification.md#sdmmc-只读探测本次未发布扩展)，历史只读结果不推广为本轮写卡或显示通过。
+
+当前本地为 **SDK0.12.0 / 教学固件0.11.0**。新能力 `session_pin_claims=true`按当前程序声明引脚，旧接线定义不预占；原子配置、兼容保存、错误及生命周期见第1、4、5、9节和[开发指南](开发指南.md#每个程序只申请自己使用的引脚)。本轮软件/目标编译、实板回执及实物效果分别见[验证记录](verification.md)，新版本未发布。以下0.11.0/0.10.1等段落为历史增量说明。
+
+本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。
+
+历史SDK0.10.1 / 教学固件0.9.1新增 `Robot.restore_defaults(keep_wifi=False, boot_original=False)`。默认清课程数据和Wi-Fi、安排重启当前固件；成功返回四个布尔字段并本地关闭连接。`keep_wifi=True`保留网络；`boot_original=True`需要预装并验证原教学还原镜像。调用、参数、异常、重启后连接及回工作固件步骤见[开发指南](开发指南.md#restore-defaults)和[本地恢复](教学固件本地恢复.md)。
+
+历史固件0.9.0 / SDK0.10.0引入固化页面；导入名仍为 `ai_robot`、USB协议仍v1。公开旧版[0.9.0](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0)保留。固化页面需要 `standalone_page_program=true`；完整示例见[开发指南](开发指南.md#program-pages)，本地安装与回退见[教学固件恢复](教学固件本地恢复.md)。
+
+## 固化页面与后台变量
+
+这组接口在电脑构建 Program，在板端独立执行。页面函数仅在定义时执行一次；完整模型保存布局、变量初值和主流程，不保存任意 Python 源码。
+
+| 接口 | 参数与行为 |
+|---|---|
+| `flow.variables.integer(name, start=0, step=0, interval=None)` | 声明有符号 int64。定时周期0.05～60秒、步长int32；默认手动变量，interval为None/0时step须0。返回flow。 |
+| `flow.variables.set(name, value)` / `add(name, delta)` | 添加板端赋值/增量指令，value为int64、delta为int32，不重置定时相位。返回flow。 |
+| `flow.pages.define(id, callback, replace=False)` | 页号1～8或合法字符串名，调用callback(page)构建布局；重复ID须replace=True。未知ID即追加，失败不部分替换。返回flow。 |
+| `flow.pages.defaults(variable=None, title="我的机器人", status="准备就绪")` | 显式生成主页、状态页、数据页；可绑定已声明变量。先配置屏幕，page1～page3须未定义；不自动show。返回flow。 |
+| `flow.pages.show(id)` | 主流程或条件中切换到已定义页，保持变量值。返回所属Program。 |
+| `flow.when_variable(name, operator, value, then=..., otherwise=None)` | 板端比较int64，支持`< <= == != >= >`；分支Program只引用根定义，不能带接线/页面/变量定义。返回flow。 |
+| `page.display.value(name, x=8, y=48, width=144, height=20, color="white", background="black")` | 在页面中绑定整数；区域须在旋转后屏内、至少7×16，同页字段不能重叠。返回页面构建器。 |
+
+页面还支持`fill/text/rect/line`及`draw_text/draw_rect/draw_line`别名，参数同基础绘图。ID/变量名以ASCII字母开头，只用字母、数字和下划线，最长24字节；整数拒绝bool/浮点/字符串。页面函数不支持GPIO、等待、图片、外设配置或再次切页。
+
+```python
+from ai_robot import Program
+
+flow = Program()
+flow.display.set(panel="st7735s_128x160", rotation=1, backlight=16)
+flow.variables.integer("count", start=0, step=1, interval=1)
+flow.pages.defaults(variable="count")
+
+def page4(page):
+    page.display.fill("black")
+    page.display.draw_text("自定义第四页", x=8, y=8)
+    page.display.value("count", x=8, y=40, width=140, height=20)
+
+flow.pages.define(4, page4)
+flow.pages.show(3)
+flow.wait(3)
+flow.pages.show(4)
+print(flow.to_dict())
+```
+
+用`robot.program.save(flow, loop=False, autostart=True)`保存并启用下次开机；会替换单个固化流程，先用`download()`备份原模型及策略。每次start/重启回初值，切页、等待和根循环不重置；隐藏页不绘制，当前页仅更新变化字段。schema2的loop=False在main结束后仍保持页面/后台变量；旧schema1有限流程仍结束清理。运行值只在RAM，不每周期写NVS；溢出int64或显示失败停止并报告错误。数值按每字符7像素预算，宽度不足显示`#`，变量原值保持精确。
+
+上限为8页、8变量，全部页面与主流程共用3072字节/64步骤预算，条件4层；`robot.pages`原页面包仍是独立的4页/32控件接口。新schema2不能混用旧末尾`display.counter`，不含音频、AI、任意Python或通用表达式。旧固件保存前抛`UnsupportedCapability`，非法模型抛`ValueError`，板端存储/驱动故障返回`DeviceError`；保存失败停留维护，先查状态再处理，不自动重试动作。
+
+`program.info()`新增`schema_version/page/variables`；普通控制会话接管停止固化，只读查询不接管；close/租约到期不自动恢复动作。可复制示例：[自定义三页](../examples/portable/25_program_pages.py)、[预置页替换与追加](../examples/portable/26_default_pages.py)。协议与验证分别见 [schema2](../protocols/program-pages-v2.md)、[验证记录](verification.md)；本轮未操作实板，不以软件通过代替实体屏幕验收。
+
+## 0.9.1 推荐命名
+
+新名称与原接口共用参数、校验和回执。右栏给出兼容写法。
+
+| 用途 | 推荐调用示例 | 原调用示例 |
+|---|---|---|
+| 板载 RGB | `robot.led.set_color("yellow")`、`robot.led.set_rgb(red=12)` | `robot.led.color("yellow")`、`robot.led.set(red=12)` |
+| PWM | `robot.pwm.set_duty(17, 35)` | `robot.pwm.write(17, 35)` |
+| 屏幕绘图 | `robot.display.draw_text("你好", 8, 8)`、`draw_rect(8, 32, 40, 16)`、`draw_line(8, 60, 110, 60)`、`draw_bitmap(0, 0, 1, 1, b"\xf8\x00")`、`draw_image("photo.png")` | `text("你好", 8, 8)`、`rect(8, 32, 40, 16)`、`line(8, 60, 110, 60)`、`bitmap(0, 0, 1, 1, b"\xf8\x00")`、`image("photo.png")` |
+| 背光 | `robot.display.set_brightness(40)` | `robot.display.brightness(40)` |
+| 页面 | `robot.pages.set_text("status", "就绪")`、`robot.pages.set_startup("home", enabled=True)` | `robot.pages.text("status", "就绪")`、`robot.pages.startup("home", enabled=True)` |
+| 板端动作录制 | `robot.program.start_recording()`、`finish_recording()`、`cancel_recording()` | `robot.program.begin()`、`end()`、`cancel()` |
+| Wi-Fi | `robot.wifi.provision(ssid, password)`、`list_connected()`、`forget_network()` | `robot.setwifi(ssid, password)`、`listwifi()`、`clearwifi()` |
+| AI 凭据 | `ai.set_device_id(device_id)`、`ai.set_token(token)`，可用于 `VoiceClient` 或 `robot.ai` | `ai.AIID(device_id)`、`ai.AItoken(token)` |
+| AI 录音 | `robot.ai.start_recording()`、`robot.ai.finish_recording()` | `robot.ai.record_start()`、`robot.ai.record_end()` |
+
+在 `Program` 构建器中，`flow.led.set_color("red")`、`flow.led.set_rgb(red=12)`、`flow.pwm.set_duty(17, 35)`、`flow.display.draw_text("你好", 8, 8)`、`flow.display.draw_rect(8, 32, 40, 16)`、`flow.display.draw_line(8, 60, 110, 60)`、`flow.display.set_brightness(40)` 也生成原有的板端动作。
 
 ## 1. 安装、连接及组合顺序
 
@@ -15,7 +189,9 @@ with Robot(port="COM5") as robot:
 
 不强制with，等价管理方式是创建Robot后用try/finally执行close。COM5改为当前电脑实际端口；AUTO只接受唯一USB候选，不扫描探测全部串口。`Robot("COM5")`不是正确缩写，因为第一个位置参数是connection。
 
-**组合顺序：audio/display/servo.set → robot.start → digital/analog/pwm.set → 动作。** 前三种set配置映射并保持维护；后三种set立即设置GPIO模式，不能放在维护状态下执行。多外设共用一个Robot，不为同一COM口各建一个连接。配置映射时会停止已有运行输出，所有set不构成跨外设原子事务。
+**SDK0.12.0 / 固件0.11.0的 `session_pin_claims=true`：每个控制会话从空外设声明开始。** `display.set/servo.set/audio.set`只申请本次使用的引脚，不因历史接线定义占脚；冲突先返回 `RESOURCE_CONFLICT`，保留原输出，单次配置不停止无关GPIO。屏幕/舵机set只写RAM，兼容configure额外保存明确目标的参数，两者都保持原维护状态。系统保留脚、ADC能力和PWM通道限制继续保留。
+
+推荐顺序仍为 **audio/display/servo.set → robot.start → digital/analog/pwm.set → 动作**；新固件也可先设置普通GPIO，再添加无冲突外设。`start()`必要时退出维护并初始化屏幕/音频，不移动舵机。旧固件没有此能力，SDK沿用先配置映射并保持维护的旧流程，所有外设set仍须放在start前。多外设共用一个Robot。完整示例：[29_session_pins.py](../examples/portable/29_session_pins.py)。
 
 ```python
 from ai_robot import Robot
@@ -78,9 +254,9 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 
 | 接口 | 参数及含义 |
 |---|---|
-| `servo.set(pin, *, name="test", min_angle=30, max_angle=150, min_pulse_us=1000, max_pulse_us=2000)` | SG90课堂短配置；同名替换、其他名保留；保存映射并保持维护，不移动 |
-| `servo.configure(name, pin, *, min_angle=30, max_angle=150, min_pulse_us=500, max_pulse_us=2500)` | 原接口；注意默认脉宽与set不同；校准须按实际型号 |
-| `servo.move(device, angle)` | 逻辑名和整数角度；角度在该项允许范围内；返回commanded，不提供位置反馈 |
+| `servo.set(pin, *, name="test", min_angle=30, max_angle=150, min_pulse_us=1000, max_pulse_us=2000)` | SG90课堂短配置；新固件声明本会话映射，只写RAM，先检查冲突、不移动、不改变维护状态；同名替换、其他当前声明保留 |
+| `servo.configure(name, pin, *, min_angle=30, max_angle=150, min_pulse_us=500, max_pulse_us=2500)` | 兼容接口；新固件声明本次映射并额外保存该名称参数，保持原维护状态；旧固件保存后保持维护；默认脉宽与set不同 |
+| `servo.move(device, angle)` | 逻辑名和整数角度；未声明但存在持久定义的名称在显式move时按需申请，先查冲突；角度在允许范围内；返回commanded，不提供位置反馈 |
 | `servo.release(device)` | 撤销该舵机PWM，保留映射，不切断电源、不保证回90° |
 | `led.color(name, brightness=16)` | red/green/blue/yellow/white/off；brightness整数0～32 |
 | `led.set(*, red=0, green=0, blue=0)` | 每通道整数0～32，按安全课堂亮度限幅；不是0～255 |
@@ -94,10 +270,10 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 
 | 接口 | 参数/行为 |
 |---|---|
-| `display.set(sck=None, mosi=None, cs=None, dc=None, rst=None, backlight=None, *, panel="st7789_240x320", rotation=1, invert=None, brightness=None, fps=None, **labels)` | 前六参数也可按位置传；别名大小写无关；保存屏幕映射并保持维护，随后start |
-| `display.configure(panel="st7789_240x320", *, sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1, rotation=1, invert=None, brightness=None)` | 原明确配置；保留舵机映射，保持维护；之后exit+begin或采用set/start流程 |
-| `display.unconfigure()` | 删除屏幕映射、保留舵机，保持维护；不是仅熄屏 |
-| `display.begin()` | 明确初始化SPI及屏幕，清黑屏；非维护且已配置 |
+| `display.set(sck=None, mosi=None, cs=None, dc=None, rst=None, backlight=None, *, panel="st7789_240x320", rotation=1, invert=None, brightness=None, fps=None, **labels)` | 前六参数也可按位置传、别名大小写无关；新固件只在本会话声明屏幕，保持原维护状态，随后start初始化 |
+| `display.configure(panel="st7789_240x320", *, sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1, rotation=1, invert=None, brightness=None)` | 兼容明确配置；新固件先查冲突、声明并保存屏幕参数，保持原维护状态，随后显式begin；旧固件保存后保持维护 |
+| `display.unconfigure()` | 新固件删除当前声明和持久屏幕定义，保留舵机，不改变维护、不停无关输出；旧固件在维护中删除 |
+| `display.begin()` | 非维护时明确初始化SPI及屏幕、清黑屏；新会话未声明时按持久定义申请，冲突先报RESOURCE_CONFLICT |
 | `display.fill(color="black")` / `clear(color="black")` | 清/填整屏；需已begin |
 | `display.text(text, x=0, y=0, color="white")` | 1～192个UTF8字节，允许换行，不接受其他控制字符 |
 | `display.rect(x, y, width, height, color="white", filled=False)` | 完整在屏内，宽高正数，filled为布尔 |
@@ -135,7 +311,7 @@ fps为1～60整数或None，只限制PC display.image的帧开始上限，不设
 
 | 接口 | 参数/返回/前提 |
 |---|---|
-| `audio.set(bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel="left", volume=20)` | 可位置/命名参数；-1禁用din/dout/sd，至少一数据方向。麦克风单独用dout=-1、sd=-1。volume0～100仅影响播放；保存会话映射并保持维护 |
+| `audio.set(bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel="left", volume=20)` | 可位置/命名参数；-1禁用din/dout/sd，至少一数据方向。麦克风单独用dout=-1、sd=-1。volume0～100仅影响播放；新固件原子声明会话映射并保持原维护状态，旧固件仍保持维护 |
 | `audio.info()` | 配置、active、driver_ok、cleanup_required、录放标志、计数、PCM元数据 |
 | `audio.begin()` | 初始化I²S时钟，默认静音，不录放；通常由start调用；返回started等状态 |
 | `audio.record(seconds=3)` | 有限正秒数≤30，按采样数取整，返回AudioClip；错误会尽力stop并保留原异常，不自动重读块 |
@@ -148,6 +324,10 @@ fps为1～60整数或None，只限制PC display.image的帧开始上限，不设
 | `audio.unconfigure()` | 同时释放硬件与会话映射，让这些GPIO空闲 |
 
 INMP441：BCLK/SCK→bclk，WS→ws，SD数据→din，L/R接地选left、高电平选right。MAX98357A：BCLK→bclk，LRC→ws，DIN→dout，SD/EN关断控制→sd。**两模块SD含义不同**。功放SD=-1不能保证硬件关断。共享时钟仅定义一份，不把I²S当I²C。详见 [接线、测试与格式](数字模拟IO与音频测试_V0.5.md)。
+
+[录音回放示例](../examples/portable/04_audio_echo.py)包含5秒准备时间、一声开始/两声结束提示音与8秒录音。SDK0.10.1本地修复Windows串口逐分片重配造成的慢速，复用最长50ms读取片段；空读不代表整体请求超时，Robot仍按原整体期限等待，无需升级固件。返回样本时长、实际采集耗时和人声听感需分别检查。
+
+示例的 `PLAYBACK_GAIN` 只处理电脑回放副本，默认8倍并限制PCM峰值到14000，原始 `recording.wav` 保留；另存 `recording_playback.wav`。不改变板端麦克风输入增益，`audio.set(volume=...)`只影响输出音量。
 
 ## 8. AudioClip和本地/云端一致性
 
@@ -187,10 +367,10 @@ remote = load_audio_url("http://127.0.0.1:8000/recording.wav")
 |---|---|
 | `maintenance.enter()` | 停止输出，保存维护标记；成功确认后才断电换线 |
 | `maintenance.exit()` | 保存退出维护；不自动移动舵机或开始音频 |
-| `config.get()` | 返回revision及config：schema_version、servos、可选display；音频会话映射在audio.info里 |
-| `config.apply(config, *, expected_revision)` | 维护中按最新revision保存；拒绝未知字段、重复/系统脚/跨设备冲突；失败保留旧有效映射 |
+| `config.get()` | 返回revision及持久config：schema_version、servos、可选display；新固件另有当前session_config，音频映射在audio.info里；历史定义不代表当前占用 |
+| `config.apply(config, *, expected_revision)` | 维护中按最新revision保存并明确声明完整批量配置；拒绝未知字段、重复/系统脚/整组冲突；失败保留旧有效映射 |
 
-物理换线：enter确认 → 断电 → 换线改代码 → 上电 → 配置 → start/exit → 显式测试。删除舵机映射需要修改servos列表，不是release；多个映射应保留不相关项。新配置会停当前输出，不应在动作循环中每帧set。
+物理换线：enter确认 → 断电 → 换线改代码 → 上电 → 配置 → start/exit → 显式测试。删除持久舵机定义仍需修改servos列表，release只停止本会话信号。新固件set是先检查冲突的单设备声明，不停止无关输出；旧固件set及显式完整config.apply保留原维护流程。关闭会话释放临时声明，保存参数仍在；清理失败保留故障owner待重试。
 
 ## 10. 包内Turtle和绘图工具
 
@@ -227,7 +407,7 @@ finally:
 
 ## 11. 异常及传输扩展
 
-从ai_robot导入RobotError、DeviceError、ProtocolError、RequestTimeout、ConnectionLostError、UnsupportedCapability。DeviceError提供code/message/request_id；RequestTimeout表示动作执行结果可能未知，不应自动再发；ValueError通常是本地参数/格式问题。当前robot.ai、robot.web未实现，明确报UnsupportedCapability；URL音频不是已接入AI服务器。
+从ai_robot导入RobotError、DeviceError、ProtocolError、RequestTimeout、ConnectionLostError、UnsupportedCapability、VoiceError。DeviceError提供code/message/request_id；RequestTimeout表示动作执行结果可能未知，不应自动再发；ValueError通常是本地参数/格式问题。robot.ai已通过电脑接入原AI网关，见第18节；robot.web仍明确报UnsupportedCapability。URL音频仅下载已知音频文件，AI请求使用VoiceClient或robot.ai。
 
 ```python
 from ai_robot import Robot, DeviceError, RequestTimeout
@@ -345,7 +525,7 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 
 | 接口 | 参数、返回与作用 |
 |---|---|
-| `robot.program.begin()` | None；检查固化能力、非维护/程序未运行，快照当前屏幕和舵机config，开始新轮并作废旧隐式save快照；不改NVS |
+| `robot.program.begin()` | None；检查固化能力、非维护/程序未运行，快照当前屏幕和舵机映射；新能力下取session_config，旧固件取config；开始新轮并作废旧隐式save快照，不改NVS |
 | `robot.program.end()` | 返回独立Program，另保留独立隐式save快照；不保存、不停止屏幕预览。无begin、空录制、wait未完成、录制失败时拒绝 |
 | `robot.program.cancel()` | None；丢弃录制及隐式save快照，不撤销实际动作，不删除板端保存程序 |
 | `robot.program.save(loop=True, autostart=True)` | SDK0.6.1可省略Program，保存最近成功end快照；显式save(Program)兼容 |
@@ -394,7 +574,7 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 
 `Robot(port="COM5", read_only=True)` 不取得控制会话，只允许无需会话的查询，例如 `wifi.status()`、`get_info()`、`get_status()`，不会接管并停止板端计数。配网完整示例见 [17_wifi.py](../examples/portable/17_wifi.py)。
 
-## 18. AI 语音服务器（SDK 0.9.0）
+## 18. AI 语音服务器（SDK 0.9.0；0.9.1 扩展任务与录音控制）
 
 | 方法 | 用途 |
 |---|---|
@@ -402,18 +582,31 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 | `robot.ai.set(url, device_id=None, token=None, *, timeout=90)` | 在当前 Robot 对象设置连接参数。省略凭据时，可在发出请求前分别设置。 |
 | `ai.AIID(device_id)` | 设置设备 ID，3～64 个字母、数字或 ._:-。VoiceClient 和 robot.ai 都可调用。robot.ai 未指定地址时使用原项目 HTTPS 网关。 |
 | `ai.AItoken(token)` | 设置设备 Token，1～512 个可打印 ASCII 字符，且不得包含空格。设置方法只更新当前对象的内存。 |
-| `voice.ask(text, *, audio=False, progress=False, on_text=None)` | 文字提问；`on_text=print` 逐段显示服务器已就绪的文字，最终仍返回 `VoiceReply`。`audio=True` 时还下载完整回复音频。`robot.ai.ask()` 同义。 |
-| `voice.dialogue(clip, *, audio=True, progress=False, on_segment=None)` | 提交已有 `AudioClip`。可传 `on_segment(index, text, clip)` 同步处理每个就绪音频段，段号从 0 开始。处理期间暂停网关等待计时。只需要分段时传 `audio=False`。`robot.ai.dialogue()` 同义。 |
-| `robot.ai.talk(seconds=3, *, play=True, progress=False)` | 复用板载录音；等到服务器回复后，用已配置的功放播放。`play=False` 不下载音频。 |
-| `robot.ai.record_start(*, max_seconds=20)` | 已配置网关凭据及录放引脚并启动后调用。后台采集且立即返回，不上传。上限可设为 0.2～30 秒，服务端另有限制。 |
-| `robot.ai.record_end(*, progress=True)` | 停止采集并提交一次。回复就绪一段就打印该段文字、在设备上播报该段。完成后返回 `VoiceReply`（`audio=None`）。少于 0.2 秒返回 `None`。`progress=False` 关闭控制台文字，依旧播报。 |
+| `voice.ask(text, *, audio=False, progress=False, on_text=None, on_segment=None, cancel_event=None)` | 提交 1～8000 字符的非空文字并等待回答。两个回调分别接收 `text` 和 `(index, text, AudioClip)`。`audio=True` 另下载完整音频。`robot.ai.ask()` 同义。 |
+| `voice.dialogue(clip, *, audio=True, progress=False, on_text=None, on_segment=None, cancel_event=None)` | 提交已有 `AudioClip` 并等待，可处理文字和音频分段。只需要分段时传 `audio=False`，避免最后再下载完整音频。`robot.ai.dialogue()` 同义。 |
+| `voice.submit_text(text)` | 仅提交一次文字，返回服务器任务号字符串，参数限制同 `ask()`。`robot.ai.submit_text()` 同义。 |
+| `voice.submit_audio(clip)` | 仅提交一次已有 `AudioClip`，返回任务号；16 kHz、单声道 PCM16LE，最多 30 秒，服务器可能另有限制。`robot.ai.submit_audio()` 同义。 |
+| `voice.get_job(job_id)` | 单次 GET，返回经校验的 `job_id/status/recognized_text/answer_text/segment_count/error` 字典。失败任务返回 `status="failed"`，`error` 为 SDK 安全归类提示，不含服务器原始错误正文；正常为 `None`。`robot.ai.get_job()` 同义。 |
+| `voice.wait_job(job_id, *, audio=False, progress=False, on_text=None, on_segment=None, after_segment=-1, cancel_event=None)` | 仅 GET 查询原任务、分段和所需音频，完成返回 `VoiceReply`。超时、取消、失败抛出 `VoiceError`。`robot.ai.wait_job()` 同义。 |
+| `robot.ai.talk(seconds=3, *, play=True, progress=False, stream=False, on_text=None, cancel_event=None)` | 固定时长录音后问答，默认等完整回复后播放。`stream=True` 按就绪段播放，`reply.audio=None`；`play=False` 只取文字且无需功放。 |
+| `robot.ai.start_recording(*, max_seconds=20, play=True)` | 配置网关及音频并启动后，后台采集且立即返回，不上传；上限 0.2～30 秒。`play=False` 只要求输入能力和麦克风配置。旧名 `record_start()` 同签名。 |
+| `robot.ai.finish_recording(*, progress=True, play=True, on_text=None, on_segment=None, cancel_event=None)` | 停止采集并提交一次，默认逐段打印并自动播报；`play=False` 不自动取音频，但 `on_segment` 仍会取得音频供回调使用。完成返回 `VoiceReply(audio=None)`，少于 0.2 秒返回 `None`。旧名 `record_end()` 同签名。 |
+| `robot.ai.cancel_recording()` | 停止并等待采集线程清理，丢弃未提交录音，不上传。有录音返回 `True`，无录音返回 `False`；正在结束录音/提交时拒绝并报 `recording_busy`。 |
 
-`progress=True` 把提交、接收、任务阶段以及最终用时打印到终端。`on_text` 是同步回调，一次接收一个字符串，只有显式提供时才请求分段接口。若任务后来失败或超时，已传给回调的文字只代表部分回复。已拿到任务编号后，网关错误会带编号供排查，SDK 不会重发。
+`progress=True` 把提交、接收、任务阶段以及最终用时打印到终端。`on_text(text)` 和 `on_segment(index, text, clip)` 都是同步回调，段号从 0 开始；回调耗时均暂停网关等待预算。启用任一回调时读取分段，完成时核对总段数。若任务后来失败或超时，已交付的分段只代表部分回复。
 
-`VoiceReply` 提供 `job_id`、`recognized_text`、`answer_text` 和 `audio`（`AudioClip` 或 `None`）。HTTP、任务、响应格式错误抛 `VoiceError`，可用 `RobotError` 一并捕获；参数错误抛 `ValueError`。`timeout` 配置请求和轮询的等待预算，单位秒，范围 `(0, 300]`，不含录放时间。SDK 在请求和分块读取之间检查截止时间，已阻塞的网络操作可能略超预算。SDK 不重发 POST。
+`job_id` 须为 32 位小写十六进制字符串；状态为 `queued/transcribing/generating/completed/failed`。`get_job()` 的未就绪文字可能为空。`after_segment` 是最后已处理的段号，严格要求整数且至少为 `-1`；默认 `-1` 从首段开始，仅在提供回调时可设为其他值。恢复等待时传入已处理段号可避免重复回调，最终 `VoiceReply` 仍含完整文字。换进程后可用相同服务地址和设备凭据恢复，须自行保留任务号和处理段号，且服务端任务未过期。此接口不保证跨新任务的多轮上下文。
 
-`VoiceError.code` 可用于自定义提示。`invalid_credentials` 表示网关拒绝设备凭据，`quota_exhausted` 表示服务已报告额度或余额不足，`rate_limited` 表示服务限流。`connection_error`、`timeout`、`tls_error` 分别表示连接失败、超时和 HTTPS 连接异常。其他错误包括 `http_error`、`job_failed`、`protocol_error`。
+`VoiceReply` 提供 `job_id`、`recognized_text`、`answer_text` 和 `audio`（`AudioClip` 或 `None`）。HTTP、任务、响应格式错误抛 `VoiceError`，可用 `RobotError` 一并捕获；参数错误抛 `ValueError`，缺少固件能力或音频配置抛 `UnsupportedCapability`。`VoiceError.job_id` 在已取得或明确查询任务号时为该编号，否则为 `None`。`timeout` 配置每次调用请求和轮询的等待预算，单位秒，范围 `(0, 300]`，不含录放及同步回调时间。SDK 在请求和分块读取之间检查截止时间，已阻塞的网络操作可能略超预算。
 
-一轮录音尚未结束时重复开始会得到 `recording_busy`，没有进行中的录音便调用结束会得到 `recording_inactive`。按 Ctrl+C 退出时会释放板端会话。已经提交的任务可能继续运行，已播报的分段不会重播。完整按钮和分段播报用法见 [单文件 AI 测试](../tests/ai/ai_test.py)。
+超时后对同一编号再次调用 `wait_job()` 重新获得本次预算，只发 GET，SDK 不重发 POST。提交回执超时且未知任务号时不能判断服务器是否已经接收，应核对服务器日志后再决定。单个 `AudioClip` 最长 30 秒，完整长回答音频可能超过该上限，改用 `audio=False` 和 `on_segment`，或 `talk(stream=True)` 逐段处理。
 
-`talk()` 使用普通 USB 会话及 `audio.set(...)`、`robot.start()` 已启动的音频硬件。使用本机配置的脚本见 [AI 测试目录](../tests/ai/README.md)。可复制到其他电脑的范例见 [21_ai_dialogue.py](../examples/portable/21_ai_dialogue.py)。协议见 [voice-gateway-v1](../protocols/voice-gateway-v1.md)。
+`VoiceError.code` 可用于自定义提示。`invalid_credentials` 表示网关拒绝设备凭据，`quota_exhausted` 表示服务已报告额度或余额不足，`rate_limited` 表示服务限流。`connection_error`、`timeout`、`tls_error` 分别表示连接失败、超时和 HTTPS 连接异常。`cancelled` 表示通过 `cancel_event` 停止本地等待。其他错误包括 `http_error`、`job_failed`、`protocol_error`。
+
+`cancel_event` 须为 `threading.Event`。调用前已置位时不上传、不查询；其他线程或界面可用 `.set()` 请求停止。SDK 在请求、读取及轮询边界检查，不能抢占正在阻塞的网络操作或同步回调。取消后服务端任务可能仍运行；携带原任务号可继续等待，下一次调用应使用未置位的事件。服务器没有对话任务取消接口。
+
+一轮录音尚未结束时重复开始会得到 `recording_busy`，没有进行中的录音便调用结束会得到 `recording_inactive`。`start_recording(play=False)` 后改用 `finish_recording(play=True)`，会重新校验输出能力和功放配置。纯麦克风用 `audio.set(..., dout=-1, sd=-1)`，开始和结束均传 `play=False`。关闭 Robot 会停止未提交录音；按 Ctrl+C 退出时释放板端会话。已经提交的任务可能继续运行，已播放音频不能撤回。
+
+`talk()` 和录音控制使用普通 USB 会话及 `audio.set(...)`、`robot.start()` 已启动的音频硬件。完整按钮播报见 [单文件 AI 测试](../tests/ai/ai_test.py)。可复制到其他电脑的范例：[21_ai_dialogue.py](../examples/portable/21_ai_dialogue.py)、[23_ai_jobs.py](../examples/portable/23_ai_jobs.py)、[24_ai_record_control.py](../examples/portable/24_ai_record_control.py)。协议见 [voice-gateway-v1](../protocols/voice-gateway-v1.md)。
+
+实现状态：任务控制、回调扩展、本地取消、纯麦克风和逐段播放由 SDK 0.9.1 实现，沿用原网关和固件，不要求升级教学固件。自动化检查是否通过以 [验证记录](verification.md) 为准；真实录音、出声和取消时的实物表现仍待本轮接线确认。

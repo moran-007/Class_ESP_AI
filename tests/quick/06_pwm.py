@@ -5,10 +5,13 @@ LastEditors: 陌
 LastEditTime: 2026-11-08 17:59:30
 '''
 """接好外部 LED 和限流电阻后运行；固定 1kHz 调光。"""
-from _board import connect
+from ai_robot import Robot
+
+PORT = "AUTO"
 
 PIN = 17
-with connect() as robot:
+with Robot(port=PORT) as robot:
+    robot.start()
     robot.gpio.setup(PIN, "pwm")
     for duty in (0, 25, 50, 75, 100, 0):
         robot.pwm.write(PIN, duty)

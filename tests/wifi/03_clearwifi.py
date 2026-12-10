@@ -1,7 +1,7 @@
 """运行即让 ESP32 断开 Wi-Fi、清除板端保存的名称和密码。"""
 from ai_robot import Robot, RobotError
 
-PORT = "COM5"
+PORT = "AUTO"  # 有多个 USB 串口时填写实际端口。
 
 if __name__ == "__main__":
     try:

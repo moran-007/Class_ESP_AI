@@ -1,7 +1,7 @@
 """屏幕固化：默认ST7735S接线；保存后按RESET或重新接电，A/B每4秒交替。"""
 from ai_robot import Program, Robot
 
-PORT = "COM5"
+PORT = "AUTO"  # 有多个 USB 串口时填写实际端口。
 program = Program()
 program.display.set(panel="st7735s_128x160", SCL=4, SDA=5,
                     CS=15, DC=7, RES=6, BLK=16, rotation=1)
