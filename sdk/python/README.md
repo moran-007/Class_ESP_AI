@@ -1,5 +1,15 @@
 # AI 小创客本地 Python SDK
 
+## 普通电脑直接安装（可用系统Python）
+
+已有Python 3.11+和pip即可在任意目录执行，无需先下载仓库、Git或创建本项目虚拟环境：
+
+```powershell
+python -m pip install --upgrade --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple "https://github.com/moran-007/Class_ESP_AI/archive/refs/heads/main.zip#subdirectory=sdk/python"
+```
+
+安装到命令中Python对应的系统/用户/虚拟环境库目录；SDK和界面从GitHub取得，所有Python依赖由pip按清单从清华镜像自动安装，IDE使用同一解释器即可。安装后`from ai_robot import open_labs; open_labs()`可打开课堂。旧GUI/cv2迁移、离线依赖包及Tk/驱动/预训练权重边界见[跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
+
 ## 0.17.0：统一课堂与可视化训练
 
 只安装这个SDK即可自动处理图像、声音、摄像头和MediaPipe等Python依赖，并包含十二个实验界面和32—51号示例。直接用`from ai_robot import open_lab; open_lab('image')`打开低年级图像采集/标注/训练窗口；高年级用`ImageTrainer`采集训练，`Vision(image_model='课堂模型.npz')`加载同一模型。`copy_examples('我的AI示例')`复制附带代码，默认保留已有文件。最短程序、国内镜像安装、参数/错误/返回及验证见[统一SDK说明](../../docs/可视化训练与统一SDK.md)。

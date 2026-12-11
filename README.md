@@ -1,5 +1,15 @@
 # AI小创客本地固件与Python SDK
 
+## 普通电脑：一条命令安装
+
+电脑已有Python 3.11+和pip后，在任意目录执行这一条命令，无需先下载工程、安装Git或创建项目虚拟环境：
+
+```powershell
+python -m pip install --upgrade --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple "https://github.com/moran-007/Class_ESP_AI/archive/refs/heads/main.zip#subdirectory=sdk/python"
+```
+
+SDK从GitHub下载，NumPy、Pillow、OpenCV、MediaPipe、声音库和串口库由pip自动从清华镜像安装。使用系统Python就是安装到该系统Python，之后任意目录可`import ai_robot`；也兼容自己选择的虚拟环境。IDE选择同一个解释器即可。安装后用`from ai_robot import open_labs; open_labs()`打开课堂，或`copy_examples('AI示例')`取出包内20份示例。[安装、旧版迁移及离线依赖包说明](docs/跨电脑安装与直接导入_V0.5.md)。预训练权重和系统Tk/驱动的准备边界见说明。
+
 当前源码为 **SDK0.17.0 / 教学固件0.11.0**。SDK统一包含十二个课堂界面、摄像头采集、训练、识别预览与32—51号示例；低年级用`open_lab('image')`点击采集和训练，高年级用`ImageTrainer`和`Vision(image_model=...)`写代码。运行[安装SDK.py](安装SDK.py)一次即可自动安装依赖，默认使用清华镜像，再直接运行[启动AI课堂.py](启动AI课堂.py)。[完整操作与安装说明](docs/可视化训练与统一SDK.md)。GitHub源码交付不代表已发布PyPI包。
 
 [Python识别函数](docs/Python识别函数.md)返回结果，`preview(result)`显示电脑画面与分数，由自己的`if`决定屏幕或动作。原SDK接口和[十二实验入口](labs/README.md)保留，识别在电脑运行；当前无SD卡的7P ST7789接线不变，实物确认另记。
