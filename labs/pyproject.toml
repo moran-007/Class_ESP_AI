@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=65.5"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-maker-labs"
+version = "0.3.0"
+description = "AI Maker classroom interfaces with explicit SDK hardware integration"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["ai-maker-robot>=0.17.0"]
+
+[project.optional-dependencies]
+sound = ["numpy>=1.24,<3", "sounddevice>=0.4,<1"]
+image = ["numpy>=1.24,<3", "Pillow>=12.3,<14"]
+vision = ["numpy>=1.24,<3", "Pillow>=12.3,<14", "opencv-contrib-python>=4.8,<5"]
+gesture = ["numpy>=1.24,<3", "Pillow>=12.3,<14"]
+classroom = ["numpy>=1.24,<3", "Pillow>=12.3,<14", "opencv-contrib-python>=4.8,<5", "sounddevice>=0.4,<1"]
+
+[tool.setuptools]
+packages = []

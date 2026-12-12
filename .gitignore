@@ -15,3 +15,6 @@ recording_playback.wav
 recording.pcm
 /config/ai.local.json
 /tests/ai/ai.local.json
+/AI_Maker_Training/
+/AI_Maker_Examples/
+/classroom_model.npz

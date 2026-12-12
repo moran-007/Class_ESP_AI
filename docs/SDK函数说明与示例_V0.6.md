@@ -1,5 +1,9 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
+## AI 实验室接口（0.18.0+distributed）
+
+电脑端公开入口包括 `open_labs`、`open_lab`、`copy_examples`、`ImageTrainer`、`Vision`、`recognize_image`、`recognize_gesture` 和模型校验/准备函数。用途、参数、返回值、错误、限制和短例见[训练接口](可视化训练与统一SDK.md)、[识别接口](Python识别函数.md)与[硬件协同接口](AI实验与硬件协同.md)。
+
 多设备分支最新SDK `0.12.0.dev3` / 两板固件 `0.11.0-dev.4` 新增受限远端屏幕与页面运行时接口，见[屏幕API](#wireless-screen-api)。`NOW/ip1～ip16/配对码/配对/从机` 编号简写、`node.led`及既有 `robot.wireless` API继续保留，见[编号简写](#wireless-shortcuts-api)、[无线主从 API](#19-robotwireless无线主从常规引脚)及[直接测试入口](../tests/wireless/README.md)。教学 `main` 保持原样。
 
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。
