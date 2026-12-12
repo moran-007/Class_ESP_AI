@@ -1,5 +1,7 @@
 # AI 小创客本地 Python SDK
 
+本分支 SDK **0.18.0+wireless** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+
 本分支 SDK 为 **0.12.0.dev5**，新增持续互通指示配置configure_indicator（两板需dev.5，自选颜色需dev.6，默认off），并保留从机受限运行态 `display` 和 `pages`：切换现存页面、更新文字控件和直接绘字，不更改保存接线或页面文件；主从两板需 `wireless_display=true`（屏幕能力最低 **0.11.0-dev.2**，LAN v2双方最低 **0.11.0-dev.3**，推荐 **0.11.0-dev.4** 修复首次屏幕初始化超时）。见[无线屏幕示例](../../examples/portable/40_wireless_screen.py)。保留 `NOW("MAC")`、本板 `ip()`、`ip1("IPv4")`～`ip16("IPv4")`、`配对码()`、`配对(编号)`、`从机(编号)` 和 `robot.wireless` 原接口。16组地址仅为电脑端预设，当前固件一次只有一个活动peer，未实现一对多收发。见[测试入口](../../tests/wireless/README.md)与[双板测试说明](../../docs/多设备无线主从测试.md)。从工程根目录运行 `python -m pip install -e "./sdk/python[drawing]"` 安装开发源码；本分支尚未发布，软件回执与实物观察分别记录。
 
 稳定教学 SDK 为 **0.11.0**。国内下载入口：[阿里云 SDK 下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)，提供wheel、含安全示例/文档和pyserial的基础离线ZIP以及SHA256校验值，不包含新无线能力。基础接口保留旧固件兼容；交互页面、音频协作和板端网络时钟需要教学固件 **0.10.0** 对应能力，SDK不会自动刷写固件。
