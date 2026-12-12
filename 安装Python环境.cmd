@@ -19,7 +19,10 @@ if not errorlevel 1 (
     goto ready
 )
 :install
-"%MAKER_PYTHON%" -I -m pip install --disable-pip-version-check -e "%~dp0sdk\python[drawing]"
+"%MAKER_PYTHON%" -I "%~dp0scripts\retire_legacy_labs.py"
+if errorlevel 1 goto failed
+if not defined AI_MAKER_PIP_INDEX set "AI_MAKER_PIP_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+"%MAKER_PYTHON%" -I -m pip install --disable-pip-version-check --index-url "%AI_MAKER_PIP_INDEX%" -e "%~dp0sdk\python"
 if errorlevel 1 goto failed
 "%MAKER_PYTHON%" -I -m pip --disable-pip-version-check check
 if errorlevel 1 goto failed

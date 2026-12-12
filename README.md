@@ -1,5 +1,7 @@
 # AI小创客本地固件与Python SDK
 
+本分支 SDK **0.18.0+sessionpins** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [本分支安装与使用](docs/AI实验室分支使用说明.md)。
+
 当前主教学版本为 **SDK0.12.0 / 教学固件0.11.0**，支持每个独立程序按需申请外设引脚；未使用的保存接线不预占GPIO。
 
 新增[AI页面/音频/板端计时与网络时钟联动示例](examples/portable/28_ai_pages_clock.py)，SNTP时区/服务器配置可保存并开机加载；AI仍由电脑调用。此前 `robot.restore_defaults()` 课程数据清理与原教学镜像还原继续保留，见[开发指南](docs/开发指南.md)和[本地恢复](docs/教学固件本地恢复.md)。新版SDK、固件应用及说明包从[国内下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)分发，0.11.0等历史SDK目录继续保留。

@@ -1,5 +1,9 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
+## AI 实验室接口（0.18.0+sessionpins）
+
+电脑端公开入口包括 `open_labs`、`open_lab`、`copy_examples`、`ImageTrainer`、`Vision`、`recognize_image`、`recognize_gesture` 和模型校验/准备函数。用途、参数、返回值、错误、限制和短例见[训练接口](可视化训练与统一SDK.md)、[识别接口](Python识别函数.md)与[硬件协同接口](AI实验与硬件协同.md)。
+
 当前主教学版本为 **SDK0.12.0 / 教学固件0.11.0**。新能力 `session_pin_claims=true`按当前程序声明引脚，旧接线定义不预占；原子配置、兼容保存、错误及生命周期见第1、4、5、9节和[开发指南](开发指南.md#每个程序只申请自己使用的引脚)。本轮软件/目标编译、实板回执及实物效果分别见[验证记录](verification.md)，本版由[国内下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)分发，历史下载保留。以下0.11.0/0.10.1等段落为历史增量说明。
 
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。

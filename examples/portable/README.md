@@ -2,6 +2,10 @@ SDK0.12.0 / 主教学固件0.11.0：示例可从国内下载站获取；29展示
 
 # 可复制到其他电脑的SDK示例
 
+## AI 实验室示例
+
+用 `copy_examples('AI示例')` 复制 22 个 AI 示例。可运行 [52_image_preview.py](52_image_preview.py) 或 [53_gesture_preview.py](53_gesture_preview.py) 检查电脑摄像头和预览。无线和 AI 示例的编号可能重叠，按完整文件名选择。训练与协同示例见[分支使用说明](../../docs/AI实验室分支使用说明.md)。
+
 实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
 这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。本地新包尚未发布GitHub附件，公开0.9.0下载仍提供旧SDK。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。

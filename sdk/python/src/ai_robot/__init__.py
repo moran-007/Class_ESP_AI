@@ -14,11 +14,21 @@ from .pages import validate_project, load_project
 from .audio import AudioClip, load_audio_url
 from .program import Program
 from .voice import VoiceClient, VoiceError, VoiceReply
+from .actions import ActionExecutor, HardwareBindings, PreparedPlan, ExecutionReport
+from .perception import ClassificationResult, Frame, Detection, PerceptionResult, VisionProvider
+from .vision import Vision, recognize_image, recognize_gesture
+from .vision_models import prepare_vision_models, check_vision_models
+from .learning.trainer import ImageTrainer
+from .classroom import open_lab, open_labs, copy_examples
 
 __all__ = [
     "Robot", "RobotError", "DeviceError", "ProtocolError", "RequestTimeout",
     "ConnectionLostError", "UnsupportedCapability", "SerialTransport", "Transport",
     "validate_project", "load_project", "AudioClip", "load_audio_url", "Program",
     "VoiceClient", "VoiceError", "VoiceReply",
+    "ActionExecutor", "HardwareBindings", "PreparedPlan", "ExecutionReport",
+    "ClassificationResult", "Frame", "Detection", "PerceptionResult", "VisionProvider",
+    "Vision", "recognize_image", "recognize_gesture", "prepare_vision_models", "check_vision_models",
+    "ImageTrainer", "open_lab", "open_labs", "copy_examples",
 ]
-__version__ = "0.12.0"
+__version__ = "0.18.0+sessionpins"

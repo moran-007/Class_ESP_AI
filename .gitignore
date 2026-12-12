@@ -13,3 +13,6 @@ tempCodeRunnerFile.py
 recording.wav
 recording.pcm
 /config/ai.local.json
+/AI_Maker_Training/
+/AI_Maker_Examples/
+/classroom_model.npz

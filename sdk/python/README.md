@@ -1,5 +1,7 @@
 # AI 小创客本地 Python SDK
 
+本分支 SDK **0.18.0+sessionpins** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+
 当前SDK为 **0.12.0**，教学固件 **0.11.0** 新增 `session_pin_claims=true`，按当前独立程序申请引脚。本版由国内下载站分发，历史 **0.11.0** 下载保留：[阿里云SDK下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)。交互页面、音频协作和板端网络时钟仍需教学固件0.10.0对应能力；SDK不会自动刷写固件。
 
 新固件中，历史屏幕/舵机接线只作持久参数定义，不占新控制会话的GPIO。`display.set/servo.set/audio.set`在当前会话显式申请引脚；前两者只写RAM，兼容 `configure`额外保存明确目标参数。配置保持原维护状态，冲突在停止输出或保存前返回 `RESOURCE_CONFLICT`，无关GPIO继续运行。正常close或租约到期释放临时声明，清理失败保留故障owner。`config.get()`的 `config/session_config`分别是持久定义和当前执行映射，动作录制取当前映射。系统保留脚及硬件能力限制不变。可复制示例：[29_session_pins.py](../../examples/portable/29_session_pins.py)。连接旧固件时保留原维护/持久映射预占流程，需升级0.11.0固件才获得此自由度。
