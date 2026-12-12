@@ -2,6 +2,8 @@
 
 普通电脑可用[一条安装指令](跨电脑安装与直接导入_V0.5.md)同时安装SDK、十二课堂和全部Python依赖，允许系统Python全局安装，导入方式和下列API不变；无需先拉取仓库或使用本项目环境。
 
+SDK0.18.0随包安装图像与手势预训练模型。`Vision()`默认使用包内文件，也可通过`model_dir`或`AI_MAKER_MODEL_DIR`覆盖。图像和手势的电脑预览分别见[52号](../examples/portable/52_image_preview.py)和[53号](../examples/portable/53_gesture_preview.py)示例。
+
 ## SDK0.17.0统一课堂、图像采集与模型训练
 
 | 接口 | 参数、返回与行为 |
@@ -13,7 +15,7 @@
 | `trainer.train(model_path,*,report_path=None,...)` | 训练并保存NPZ，返回report；支持原图像训练参数，report_path可输出JSON。 |
 | `Vision(camera=0,model_dir=None,*,image_model=None)` | 原接口兼容，指定课堂NPZ时用该模型做图像分类，无需固定图像权重；延迟加载。 |
 | `ai.capture()` | 无需模型取一张独立RGB图片，由调用者close。 |
-| `copy_examples(directory,*,overwrite=False)` | 复制SDK内32—51号示例，默认保留已有文件，返回实际复制的Path列表，不运行示例。 |
+| `copy_examples(directory,*,overwrite=False)` | 复制SDK内示例，默认保留已有文件，返回实际复制的Path列表。 |
 
 完整最短程序、配置、参数、返回/错误、数据分组与拒识限制、安装镜像及验证状态见[可视化训练与统一SDK](可视化训练与统一SDK.md)。SDK自动安装所需Python库，不自动安装系统Tk/设备驱动或下载扩展模型；所有硬件动作仍由自己的程序决定。
 
@@ -28,7 +30,7 @@
 | `recognize_gesture(*,camera=0,model_dir=None,min_score=.65,stable_frames=3)` | 一次调用稳定手势并释放自有资源。 |
 | `ai.preview(result,*,title='AI识别预览')` | 首次显式调用打开电脑窗口，显示图像、类别、分数与拒识状态；关闭后False，不自动重开。只在主线程调用。 |
 | `ai.preview_wait(seconds=0)` | 0～3600秒内等待并处理窗口事件；Q/Esc/X退出返回False；须先preview。 |
-| `prepare_vision_models(directory=None)` / `check_vision_models(directory=None)` | 显式固定模型准备/只读SHA256检查；默认用户AI_Maker_Models目录，不自动下载或覆盖不同文件。 |
+| `prepare_vision_models(directory=None)` / `check_vision_models(directory=None)` | 0.18.0默认校验并使用安装包内模型，显式目录可复制权重。返回文件名、路径、SHA256及valid。不同的已有文件保留并报错。 |
 
 结果image为调用者自有PIL RGB图片，用完close；拒识label=None，candidate不作为接受结果。用途、最短示例、所有字段/错误、依赖/限制及验证见[函数说明](Python识别函数.md)。识别与自己的if分支分开，不改变原Robot/robot.ai/USB API。
 

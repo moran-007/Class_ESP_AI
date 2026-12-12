@@ -1,8 +1,8 @@
 # 直接用Python识别、判断和控制
 
-适用于本地SDK **0.17.0**。识别封装成普通函数，返回值交给自己的`if`判断；识别函数本身不操作开发板、不自动弹窗口或下载模型；调用`ai.preview(result)`明确打开电脑预览。电脑相机、模型和关闭流程由SDK管理，屏幕/灯光/舵机仍用已有SDK接口。
+适用于SDK **0.18.0**。识别返回结果，自己的`if`决定怎样显示或控制设备。调用`ai.preview(result)`打开电脑预览。默认模型随包安装，第一次识别时离线加载。
 
-本机项目`.venv`已安装识别依赖，固定模型已放入当前用户`AI_Maker_Models`目录；在IDE中选择项目`.venv/Scripts/python.exe`，直接运行Python示例即可，不需要CMD菜单。
+用[一条命令安装](跨电脑安装与直接导入_V0.5.md)后，在IDE中选择同一Python解释器。直接运行[52 图像预览](../examples/portable/52_image_preview.py)或[53 手势预览](../examples/portable/53_gesture_preview.py)。两个示例只用电脑摄像头和弹窗。
 
 ## 只配置屏幕，然后调用和判断
 
@@ -110,23 +110,17 @@ finally:
 
 合法拒识返回字典；非法参数/图片/后端结果抛`ValueError`，模型不存在抛`FileNotFoundError`，缺依赖、相机错误或资源清理失败明确报错，不降级为合成数据、不自动重试。即使一个资源关闭失败，仍尝试关闭其他自有资源；正文已有异常时清理错误作为warning保留，不覆盖正文异常。
 
-## 安装与显式模型准备
+## 内置模型和本地覆盖
 
-本版本尚未发布；其他环境需安装当前本地源码或已核对的0.17.0 wheel。当前源码的Python安装命令为：
-
-```powershell
-python -m pip install --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple -e ./sdk/python
-```
-
-也可在Python中显式准备固定模型：
+内置模型在首次使用时核对长度和SHA256。教师需要查看状态或将权重复制到单独目录时可调用：
 
 ```python
 from ai_robot import prepare_vision_models, check_vision_models
-print(prepare_vision_models())  # 仅显式调用时准备，已有正确文件直接离线复用
-print(check_vision_models())    # 只读本地文件与SHA256，不联网
+print(check_vision_models())           # 默认检查内置模型的路径和SHA256
+print(prepare_vision_models('模型备份'))  # 从包内复制并校验，保留已有不同文件
 ```
 
-默认目录为当前用户`AI_Maker_Models`，`model_dir`/环境变量`AI_MAKER_MODEL_DIR`可指定另一目录。准备函数验证固定长度和SHA256，原有不同文件保留并报错；并发准备不覆盖已出现的其他文件。模型不打包进wheel、不写进SDK安装目录。
+选择顺序为`model_dir`、环境变量`AI_MAKER_MODEL_DIR`、包内模型。覆盖目录由使用者管理，缺文件会报错。旧源码缺少包内资源时沿用`~/AI_Maker_Models`，只有显式调用准备函数才会尝试官方源。完整安装的包内模型若校验失败，请重装SDK。来源、许可和校验值见[模型声明](../sdk/python/src/ai_robot/resources/models/NOTICE.txt)。
 
 MediaPipe使用OpenCV-contrib，项目视觉依赖已统一到同一`cv2`提供包，避免同时安装opencv-python和opencv-contrib-python。统一SDK自动安装所需Python依赖；普通导入仍不加载相机、NumPy、Pillow或模型框架。旧菜单程序作为独立模块测试保留，本页函数为直接写程序的入口。
 

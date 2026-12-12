@@ -1,5 +1,4 @@
 """Explicit model setup preserves files and never downloads on a check."""
-from contextlib import contextmanager
 import hashlib
 import io
 from pathlib import Path
@@ -69,6 +68,37 @@ class VisionModelTests(unittest.TestCase):
         with patch.object(vision_models,'_valid',side_effect=publish), \
                 patch.object(vision_models.urllib.request,'urlopen',side_effect=AssertionError('reuse complete file')):
             self.assertTrue(vision_models.prepare_vision_models(self.root)[0]['valid'])
+
+    def test_installed_model_works_without_a_personal_cache_or_network(self):
+        bundle = self.root / 'bundle'
+        bundle.mkdir()
+        (bundle / self.spec['file']).write_bytes(self.data)
+        destination = self.root / 'teacher-copy'
+        with patch.object(vision_models, '_BUNDLED_DIRECTORY', bundle), \
+                patch.dict(vision_models.os.environ, {}, clear=True), \
+                patch.object(vision_models.urllib.request, 'urlopen', side_effect=AssertionError('no network')):
+            self.assertEqual(vision_models.model_directory(), bundle)
+            self.assertEqual(vision_models.pretrained_bytes(bundle, self.spec['file']), self.data)
+            self.assertTrue(vision_models.prepare_vision_models()[0]['valid'])
+            self.assertTrue(vision_models.prepare_vision_models(destination)[0]['valid'])
+            self.assertEqual((destination / self.spec['file']).read_bytes(), self.data)
+            with patch.dict(vision_models.os.environ, AI_MAKER_MODEL_DIR=str(destination)):
+                self.assertEqual(vision_models.model_directory(), destination)
+                self.assertEqual(vision_models.model_directory(bundle), bundle)
+
+    def test_damaged_installed_model_is_rejected(self):
+        bundle = self.root / 'bundle'
+        bundle.mkdir()
+        path = bundle / self.spec['file']
+        path.write_bytes(b'x' * len(self.data))
+        with patch.object(vision_models, '_BUNDLED_DIRECTORY', bundle), \
+                patch.object(vision_models.urllib.request, 'urlopen', side_effect=AssertionError('no network')):
+            self.assertFalse(vision_models.check_vision_models(bundle)[0]['valid'])
+            with self.assertRaisesRegex(ValueError, '完整性校验失败'):
+                vision_models.pretrained_bytes(bundle, self.spec['file'])
+            with self.assertRaises(ValueError):
+                vision_models.prepare_vision_models(self.root / 'copy')
+            self.assertEqual(path.read_bytes(), b'x' * len(self.data))
 
 
 if __name__=='__main__': unittest.main()

@@ -16,6 +16,7 @@ NAMES = (
     '44_evidence_hardware.py', '45_image_function.py', '46_gesture_function.py',
     '47_image_collect.py', '48_image_train.py', '49_custom_image_function.py',
     '50_visual_classroom.py', '51_bundled_examples.py',
+    '52_image_preview.py', '53_gesture_preview.py',
 )
 
 

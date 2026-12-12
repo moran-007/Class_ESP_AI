@@ -8,9 +8,9 @@
 python -m pip install --upgrade --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple "https://github.com/moran-007/Class_ESP_AI/archive/refs/heads/main.zip#subdirectory=sdk/python"
 ```
 
-SDK从GitHub下载，NumPy、Pillow、OpenCV、MediaPipe、声音库和串口库由pip自动从清华镜像安装。使用系统Python就是安装到该系统Python，之后任意目录可`import ai_robot`；也兼容自己选择的虚拟环境。IDE选择同一个解释器即可。安装后用`from ai_robot import open_labs; open_labs()`打开课堂，或`copy_examples('AI示例')`取出包内20份示例。[安装、旧版迁移及离线依赖包说明](docs/跨电脑安装与直接导入_V0.5.md)。预训练权重和系统Tk/驱动的准备边界见说明。
+SDK从GitHub下载，图像和手势模型随包安装，约27 MB。pip通过清华镜像安装NumPy、Pillow、OpenCV、MediaPipe、声音库和串口库。使用系统Python即可安装到该解释器，IDE选择同一个Python。安装后运行52号图像预览或53号手势预览即可用摄像头观察结果。用`copy_examples('AI示例')`可取出包内22份示例。[安装及离线包说明](docs/跨电脑安装与直接导入_V0.5.md)。
 
-当前源码为 **SDK0.17.0 / 教学固件0.11.0**。SDK统一包含十二个课堂界面、摄像头采集、训练、识别预览与32—51号示例；低年级用`open_lab('image')`点击采集和训练，高年级用`ImageTrainer`和`Vision(image_model=...)`写代码。运行[安装SDK.py](安装SDK.py)一次即可自动安装依赖，默认使用清华镜像，再直接运行[启动AI课堂.py](启动AI课堂.py)。[完整操作与安装说明](docs/可视化训练与统一SDK.md)。GitHub源码交付不代表已发布PyPI包。
+当前源码为 **SDK0.18.0 / 教学固件0.11.0**。SDK包含十二个课堂界面、摄像头采集、训练、识别预览和32—53号示例。低年级用`open_lab('image')`点击采集和训练，高年级用`ImageTrainer`和`Vision(image_model=...)`写代码。已下载源码的电脑可运行[安装SDK.py](安装SDK.py)，再运行[启动AI课堂.py](启动AI课堂.py)。[完整操作与安装说明](docs/可视化训练与统一SDK.md)。
 
 [Python识别函数](docs/Python识别函数.md)返回结果，`preview(result)`显示电脑画面与分数，由自己的`if`决定屏幕或动作。原SDK接口和[十二实验入口](labs/README.md)保留，识别在电脑运行；当前无SD卡的7P ST7789接线不变，实物确认另记。
 
@@ -18,7 +18,7 @@ SDK从GitHub下载，NumPy、Pillow、OpenCV、MediaPipe、声音库和串口库
 
 ## 历史在线包（0.11.0）
 
-下面保留的在线命令对应已发布0.11.0，不包含本页新增训练课堂。使用0.17.0请下载本仓库并运行上方`安装SDK.py`；无需分别安装依赖。历史包也须在运行自己程序的同一Python 3.11+环境安装：
+下面的在线命令对应历史版0.11.0。使用0.18.0请运行上方的一条安装命令。
 
 ```powershell
 python -m pip install --upgrade "ai-maker-robot[drawing] @ https://voice.bsnlch.xyz/downloads/ai-maker-sdk/0.11.0/ai_maker_robot-0.11.0-py3-none-any.whl"

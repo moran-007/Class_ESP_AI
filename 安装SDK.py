@@ -1,4 +1,4 @@
-"""在准备上课的Python解释器中运行一次；统一安装SDK、课堂界面和依赖。"""
+"""在准备上课的Python解释器中运行一次，安装SDK、课堂、模型和依赖。"""
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +16,7 @@ def main():
                                         'retire_legacy_labs.py')], check=True)
     subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
                     '--index-url', mirror, str(source)], check=True)
-    print('安装完成。现在可以运行“启动AI课堂.py”，或在代码中导入ai_robot。')
+    print('安装完成。图像和手势模型已随包安装，可直接运行52/53号示例。')
 
 
 if __name__ == '__main__':

@@ -16,7 +16,7 @@ import uuid
 import warnings
 
 from .perception import Frame
-from .vision_models import model_directory
+from .vision_models import model_directory, pretrained_bytes
 
 MAX_MODEL_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000
@@ -31,13 +31,6 @@ def _threshold(value):
     if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
         raise ValueError('min_score须为0～1有限数值')
     return value
-
-
-def _model_path(directory, filename):
-    path = directory / filename
-    if not path.is_file() or not 0 < path.stat().st_size <= MAX_MODEL_BYTES:
-        raise FileNotFoundError(f'需要已准备的本地模型（最多32MiB）：{path}')
-    return path
 
 
 def _framework():
@@ -125,7 +118,8 @@ def _fresh(timestamp):
 class Vision:
     """Reuse local recognizers and a lazily opened PC camera.
 
-    Models default to ``AI_MAKER_MODEL_DIR`` or ``~/AI_Maker_Models``. Files are
+    Models default to the installed SDK resources, with an optional override
+    via ``model_dir`` or ``AI_MAKER_MODEL_DIR``. Files are
     ``efficientnet_lite0.tflite`` and ``gesture_recognizer.task``; no downloading
     occurs here. ``image`` accepts a local path, Pillow image, or SDK Frame.
     """
@@ -159,10 +153,10 @@ class Vision:
                 self._trained_model, self._trained_extractor = trained, extractor
             return self._trained_model
         if self._classifier is None:
-            path = _model_path(self.model_dir, 'efficientnet_lite0.tflite')
+            data = pretrained_bytes(self.model_dir, 'efficientnet_lite0.tflite')
             mp, python, vision = _framework()
             options = vision.ImageClassifierOptions(
-                base_options=python.BaseOptions(model_asset_path=str(path)),
+                base_options=python.BaseOptions(model_asset_buffer=data),
                 running_mode=vision.RunningMode.IMAGE, max_results=3)
             self._classifier = vision.ImageClassifier.create_from_options(options)
             self._mp = mp
@@ -171,10 +165,10 @@ class Vision:
     def _gesture_model(self):
         self._require()
         if self._gesture is None:
-            path = _model_path(self.model_dir, 'gesture_recognizer.task')
+            data = pretrained_bytes(self.model_dir, 'gesture_recognizer.task')
             mp, python, vision = _framework()
             options = vision.GestureRecognizerOptions(
-                base_options=python.BaseOptions(model_asset_path=str(path)),
+                base_options=python.BaseOptions(model_asset_buffer=data),
                 running_mode=vision.RunningMode.VIDEO, num_hands=2,
                 min_hand_detection_confidence=.5, min_hand_presence_confidence=.5,
                 min_tracking_confidence=.5)

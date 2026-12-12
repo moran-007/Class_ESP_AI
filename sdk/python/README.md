@@ -8,15 +8,15 @@
 python -m pip install --upgrade --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple "https://github.com/moran-007/Class_ESP_AI/archive/refs/heads/main.zip#subdirectory=sdk/python"
 ```
 
-安装到命令中Python对应的系统/用户/虚拟环境库目录；SDK和界面从GitHub取得，所有Python依赖由pip按清单从清华镜像自动安装，IDE使用同一解释器即可。安装后`from ai_robot import open_labs; open_labs()`可打开课堂。旧GUI/cv2迁移、离线依赖包及Tk/驱动/预训练权重边界见[跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
+安装到命令所用Python的系统、用户或虚拟环境目录。SDK、界面和两份模型从GitHub取得，Python依赖由pip从清华镜像安装。安装后`from ai_robot import open_labs; open_labs()`可打开课堂。`copy_examples('AI示例')`可复制全部22份示例，52号和53号可直接打开摄像头预览。安装和迁移详见[跨电脑安装说明](../../docs/跨电脑安装与直接导入_V0.5.md)。
 
 ## 0.17.0：统一课堂与可视化训练
 
 只安装这个SDK即可自动处理图像、声音、摄像头和MediaPipe等Python依赖，并包含十二个实验界面和32—51号示例。直接用`from ai_robot import open_lab; open_lab('image')`打开低年级图像采集/标注/训练窗口；高年级用`ImageTrainer`采集训练，`Vision(image_model='课堂模型.npz')`加载同一模型。`copy_examples('我的AI示例')`复制附带代码，默认保留已有文件。最短程序、国内镜像安装、参数/错误/返回及验证见[统一SDK说明](../../docs/可视化训练与统一SDK.md)。
 
-## 0.17.0：直接Python识别与电脑预览（本地未发布）
+## 0.18.0：内置模型的Python识别与电脑预览
 
-`Vision.preview(result)`明确打开电脑预览，`preview_wait(seconds)`处理Q/Esc/X退出；关闭Vision时释放自有窗口。`Vision.image/gesture`及`recognize_image/recognize_gesture`返回结果，自己的if控制屏幕/动作；原有接口保留。MediaPipe库随统一SDK安装，固定预训练权重由`prepare_vision_models`显式准备。模型在用户目录，基础导入不加载框架。参数、最短代码、返回/错误、限制和验证见[Python识别函数](../../docs/Python识别函数.md)，可复制45/46号程序。
+`Vision.preview(result)`打开电脑预览，`preview_wait(seconds)`响应Q/Esc/X。图像和手势识别默认使用随包安装的模型，首次加载核对SHA256。`model_dir`或环境变量`AI_MAKER_MODEL_DIR`可选用本地模型。`prepare_vision_models(directory)`可将内置模型复制到单独目录。[识别接口与示例](../../docs/Python识别函数.md)。
 
 ### 0.14.0已有十二实验能力
 
@@ -36,7 +36,7 @@ python -m pip install --upgrade --index-url https://mirrors.tuna.tsinghua.edu.cn
 
 上一轮未发布扩展提供 `robot.sd.probe/status/release`，需要 `sd_probe=true`。默认按当前PCB四位SDMMC `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`、20MHz探测，读取物理容量与首扇区CRC32后释放引脚；probe不挂载文件系统、不写卡/格式化/NVS。检查 `read_ok and cleanup_ok`，无卡或读失败仍返回带error的诊断报告。`status()`可用于只读Robot，仅取缓存；probe/release要求控制会话，不自动重试。可复制程序：[30_sd_probe.py](../../examples/portable/30_sd_probe.py)；[完整参数与错误](../../docs/开发指南.md#sd-卡只读探测本次未发布扩展)、[当前PCB接线](../../docs/SD卡测试与接线.md)。probe-only固件的 `sd_files=false`，须升级本轮源码固件才获得文件API；旧PCB示例接线不作为本次测试基线，实物结果须独立验证。
 
-当前本地源码SDK为 **0.17.0**，教学固件 **0.11.0** 新增 `session_pin_claims=true`，按当前独立程序申请引脚。本轮新版本尚未发布；下面国内下载入口与安装命令仍对应已发布 **0.11.0**：[阿里云SDK下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)。交互页面、音频协作和板端网络时钟仍需教学固件0.10.0对应能力；SDK不会自动刷写固件。
+当前源码SDK为 **0.18.0**，教学固件 **0.11.0** 新增 `session_pin_claims=true`，按当前独立程序申请引脚。下面国内下载入口与安装命令对应历史版 **0.11.0**：[阿里云SDK下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)。交互页面、音频协作和板端网络时钟仍需教学固件0.10.0对应能力。
 
 新固件中，历史屏幕/舵机接线只作持久参数定义，不占新控制会话的GPIO。`display.set/servo.set/audio.set`在当前会话显式申请引脚；前两者只写RAM，兼容 `configure`额外保存明确目标参数。配置保持原维护状态，冲突在停止输出或保存前返回 `RESOURCE_CONFLICT`，无关GPIO继续运行。正常close或租约到期释放临时声明，清理失败保留故障owner。`config.get()`的 `config/session_config`分别是持久定义和当前执行映射，动作录制取当前映射。系统保留脚及硬件能力限制不变。可复制示例：[29_session_pins.py](../../examples/portable/29_session_pins.py)。连接旧固件时保留原维护/持久映射预占流程，需升级0.11.0固件才获得此自由度。
 

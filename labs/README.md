@@ -22,7 +22,7 @@ open_lab('image')  # 图像采集、标注、训练、测试、导出
 # open_labs()     # 图形选择十二个实验
 ```
 
-Windows直接运行根目录`安装SDK.py`一次，再运行`启动AI课堂.py`；也保留项目`.venv`及原CMD入口。SDK安装自动处理Python库，默认安装器使用清华镜像，不自动取得大型模型权重；首次安装需要网络。Tkinter随标准Windows Python安装；其他系统按该系统方式安装Tk支持。完整训练与代码采集/模型加载步骤见[统一SDK说明](../docs/可视化训练与统一SDK.md)。
+Windows可运行根目录`安装SDK.py`，再运行`启动AI课堂.py`。SDK包含图像和手势模型，首次安装从清华镜像取得Python依赖。Tkinter随标准Windows Python安装，其他系统按本系统方式安装Tk支持。完整训练和代码采集见[统一SDK说明](../docs/可视化训练与统一SDK.md)。
 
 ```powershell
 python -m ai_maker_labs --check agent
@@ -44,7 +44,7 @@ python -m ai_maker_labs sound --workspace ./output/课堂数据
 
 合成演示、规则结果、真实模型和静态报告保持来源说明；导入旧报告不会变为实时帧。音调只在虚拟演示中使用，真实动作保持现有五工具和文字40字符限制。
 
-统一SDK自动安装MediaPipe等Python库；YOLO、MobileNet和Ollama扩展以及预训练权重不随SDK自动取得。自己训练的轻量图像NPZ无需下载权重。摄像头/录音、生成、实体动作分别由本人启用，普通`import ai_robot`仍不导入模型框架或打开设备。详细接口、错误、样例、课程关联与限制见[新增实验融合说明](../docs/新增实验融合说明.md)。
+统一SDK安装MediaPipe、图像分类和手势识别模型。YOLO、MobileNet和Ollama扩展需准备各自资源。自己训练的轻量图像NPZ可独立使用。摄像头、录音、生成和实体动作由本人启用。[实验接口与课程关联](../docs/新增实验融合说明.md)。
 
 ## 学习文件
 

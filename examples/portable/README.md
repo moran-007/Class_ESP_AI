@@ -95,7 +95,7 @@ Program只保存允许的设备流程。25～26的页面函数在电脑构建时
 模型与资源管理见[函数API](../../docs/Python识别函数.md)。结果图片用完close，with释放模型/相机与Robot；仅本地模拟/模型加载检查通过，真实套件效果待观察。
 # 统一SDK补充：采集、训练与课堂窗口
 
-SDK0.17.0自带32—51号示例，调用`from ai_robot import copy_examples`后用`copy_examples('我的AI示例')`复制；默认保留已有文件。低年级直接运行50号窗口，高年级依次参考47、48、49号。一次安装、参数/错误、返回值与验证状态见[统一SDK说明](../../docs/可视化训练与统一SDK.md)。
+SDK0.18.0自带32—53号示例。调用`from ai_robot import copy_examples`后用`copy_examples('我的AI示例')`复制，默认保留已有文件。低年级直接运行50号窗口，高年级依次参考47、48、49号。52和53号用包内模型显示电脑预览。安装和操作见[统一SDK说明](../../docs/可视化训练与统一SDK.md)。
 
 | 示例 | 运行效果 |
 | --- | --- |
@@ -104,4 +104,6 @@ SDK0.17.0自带32—51号示例，调用`from ai_robot import copy_examples`后�
 | 49_custom_image_function.py | 加载课堂模型、电脑弹窗、if判断后操作7P屏幕。 |
 | 50_visual_classroom.py | 直接打开可视化图像训练课堂。 |
 | 51_bundled_examples.py | 将SDK附带示例复制到当前目录，不执行设备动作。 |
+| [52_image_preview.py](52_image_preview.py) | 使用电脑摄像头和随包安装的模型，显示图像分类。 |
+| [53_gesture_preview.py](53_gesture_preview.py) | 使用电脑摄像头和随包安装的模型，显示手势类别和关键点。 |
 

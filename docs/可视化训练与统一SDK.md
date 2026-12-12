@@ -1,4 +1,4 @@
-# 可视化训练与统一SDK（0.17.0）
+# 可视化训练与统一SDK（0.18.0）
 
 ## 一次安装
 
@@ -8,7 +8,7 @@
 python -m pip install --upgrade --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple "https://github.com/moran-007/Class_ESP_AI/archive/refs/heads/main.zip#subdirectory=sdk/python"
 ```
 
-用系统Python执行即可安装到该系统Python，之后任意目录可导入；不强制使用项目`.venv`。源码来自GitHub，第三方库优先清华镜像。旧包迁移、离线整套依赖与系统限制见[跨电脑安装](跨电脑安装与直接导入_V0.5.md)。
+用系统Python执行即可安装到该解释器，之后任意目录可导入。SDK及两份识别模型来自GitHub，第三方库使用清华镜像。安装后直接运行52号图像预览或53号手势预览。旧包迁移、离线依赖和系统要求见[跨电脑安装](跨电脑安装与直接导入_V0.5.md)。
 
 SDK统一包含十二个实验界面、图像采集/训练/推理、识别预览和课堂示例。教师在准备使用的Python解释器中运行根目录[安装SDK.py](../安装SDK.py)一次，再运行[启动AI课堂.py](../启动AI课堂.py)。不需要学生分别安装NumPy、Pillow、OpenCV、MediaPipe或声音库；pip会按SDK依赖自动安装。Windows标准Python需要勾选Tcl/Tk；其他系统仍需系统提供Tk和相应设备驱动。
 
@@ -86,14 +86,14 @@ with Vision(camera=0, image_model='classroom_model.npz') as ai:
 | `Vision(camera=0,image_model=None)` | image_model仅限关键字；指定课堂NPZ后图像分类使用它，不需要MediaPipe固定图像权重。加载仍为延迟执行。手势接口保持原行为。 |
 | `ai.capture()` | 无需模型，返回独立RGB Pillow图片；用完调用`.close()`。相机仍由Vision上下文负责关闭。 |
 | `ai.image(image=None,min_score=.65)` | 传入图片或从相机取帧；课堂模型保留存档ROI、margin和threshold，min_score可以进一步收紧；返回原识别结果字典。 |
-| `copy_examples(directory,overwrite=False)` | 将SDK附带的32—51号示例复制到目录，返回实际写入的Path列表，不执行示例；默认跳过已有同名文件。 |
+| `copy_examples(directory,overwrite=False)` | 将SDK附带的32—53号示例复制到目录，返回实际写入的Path列表，默认跳过已有同名文件。 |
 
 非法参数和模型内容抛ValueError；缺文件抛FileNotFoundError，设备不可用/清理失败明确报错。模型路径须为.npz，报告须为.json且不能覆盖dataset.json；模型与报告分别保存，报告保存失败时模型可能已经保存。采集取消抛InterruptedError，已采集照片保留。图像结果由调用者关闭，预览使用独立缩放副本。`preview`与`preview_wait`在Q/Esc或关闭窗口后返回False，程序应在下一次硬件动作前检查它。窗口与采集必须由一个主线程协调，长训练阶段不表示准确率可靠；模型分数不是已校准概率。
 
-课堂模型和照片默认留在本地，不随源码上传。预训练图像/手势权重仍由`prepare_vision_models()`显式准备，镜像只覆盖Python依赖；不会把未知模型源当作已校验国内镜像。YOLO、MobileNet和Ollama扩展仍需对应本地资源，不是统一SDK默认附送的权重。
+课堂模型和照片默认留在本地。图像和手势预训练权重随SDK安装，运行时从包内加载。`prepare_vision_models(directory)`可选用于复制模型到单独目录。YOLO、MobileNet和Ollama扩展使用各自的资源。
 
 ## 示例与验证状态
 
-根目录`examples/portable/47_image_collect.py`、`48_image_train.py`、`49_custom_image_function.py`、`50_visual_classroom.py`、`51_bundled_examples.py`可直接用Python运行。SDK包含32—51号示例，通过`copy_examples('我的AI示例')`复制后修改；编写源位于`examples/portable/`，打包前用`scripts/sync_sdk_examples.py --check`核对一致。
+SDK包含32—53号示例。通过`copy_examples('我的AI示例')`复制后用Python运行。52号和53号分别显示图像和手势识别预览。编写源位于`examples/portable/`，打包前用`scripts/sync_sdk_examples.py --check`核对一致。
 
 已实现、必要自动化检查和包检查见[验证记录](verification.md)。本轮不访问真实摄像头、串口或屏幕，实际识别准确率、弹窗体验和7P显示效果由本人运行确认；`physical_verified=False`保持不变。SDK升级不自动刷新固件，也不改变当前无SD硬件的接线。

@@ -1,4 +1,4 @@
-"""Explicit model preparation. Import and inference never download files."""
+"""Built-in vision models and explicit preparation of separate model folders."""
 from __future__ import annotations
 
 import hashlib
@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import tempfile
 import urllib.request
+
+_BUNDLED_DIRECTORY = Path(__file__).parent / 'resources' / 'models'
 
 MODELS = (
     dict(file='gesture_recognizer.task', bytes=8373440,
@@ -18,9 +20,13 @@ MODELS = (
 
 
 def model_directory(directory=None):
-    """Resolve the model cache, without creating or accessing its contents."""
+    """Use an explicit directory, the environment override or installed assets."""
     value = directory if directory is not None else os.environ.get('AI_MAKER_MODEL_DIR')
-    return (Path(value).expanduser() if value is not None else Path.home()/'AI_Maker_Models').resolve()
+    if value is not None:
+        return Path(value).expanduser().resolve()
+    if _BUNDLED_DIRECTORY.is_dir():
+        return _BUNDLED_DIRECTORY
+    return (Path.home() / 'AI_Maker_Models').resolve()
 
 
 def _valid(path, spec):
@@ -35,6 +41,23 @@ def _valid(path, spec):
     return count == spec['bytes'] and digest.hexdigest() == spec['sha256']
 
 
+def pretrained_bytes(directory, filename):
+    """Read the model in Python so native backends accept Unicode paths."""
+    path = directory / filename
+    limit = 32 * 1024 * 1024
+    if not path.is_file():
+        raise FileNotFoundError(f'需要有效的本地识别模型（最多32MiB）：{path}')
+    with path.open('rb') as source:
+        data = source.read(limit + 1)
+    if not 0 < len(data) <= limit:
+        raise FileNotFoundError(f'需要有效的本地识别模型（最多32MiB）：{path}')
+    if directory == _BUNDLED_DIRECTORY:
+        spec = next(model for model in MODELS if model['file'] == filename)
+        if len(data) != spec['bytes'] or hashlib.sha256(data).hexdigest() != spec['sha256']:
+            raise ValueError(f'SDK内置模型完整性校验失败，请重新安装SDK：{path}')
+    return data
+
+
 def check_vision_models(directory=None):
     """Return fixed-model existence/hash checks; no network or mutation."""
     root = model_directory(directory)
@@ -43,13 +66,18 @@ def check_vision_models(directory=None):
 
 
 def prepare_vision_models(directory=None):
-    """Explicitly prepare two fixed local models, verifying length and SHA256.
+    """Verify installed models or copy them to a separate directory.
 
-    Existing valid files are reused offline. An unexpected existing file is
-    preserved and reported rather than silently replaced. No package install,
-    camera, GUI, cloud inference or hardware operation is performed.
+    Existing valid files are reused. For older source trees without bundled
+    assets, explicit preparation retains the original official download.
+    A different existing file is preserved and reported.
     """
     root = model_directory(directory)
+    if root == _BUNDLED_DIRECTORY:
+        report = check_vision_models(root)
+        if not all(item['valid'] for item in report):
+            raise ValueError('SDK内置模型完整性校验失败，请重新安装SDK')
+        return report
     root.mkdir(parents=True, exist_ok=True)
     for spec in MODELS:
         target = root/spec['file']
@@ -57,7 +85,12 @@ def prepare_vision_models(directory=None):
         if target.exists():
             if _valid(target, spec): continue  # A concurrent preparer may have won.
             raise ValueError(f'模型文件校验不符，保留原文件；请先人工核对：{target}')
-        with urllib.request.urlopen(spec['url'], timeout=30) as source:
+        bundled = _BUNDLED_DIRECTORY / spec['file']
+        if bundled.exists():
+            source = bundled.open('rb')
+        else:
+            source = urllib.request.urlopen(spec['url'], timeout=30)
+        with source:
             data = source.read(spec['bytes']+1)
         if len(data) != spec['bytes'] or hashlib.sha256(data).hexdigest() != spec['sha256']:
             raise ValueError('模型长度或SHA256不符，不保存或加载')

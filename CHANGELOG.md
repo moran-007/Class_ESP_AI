@@ -1,5 +1,11 @@
 # 更新记录
 
+## SDK0.18.0 — 一次安装图像和手势模型
+
+- 一条安装指令包含EfficientNet-Lite0图像分类和MediaPipe Gesture Recognizer手势模型。权重随SDK分发，Python依赖继续使用清华镜像。
+- 默认从包内离线加载，并在首次加载时核对长度和SHA256。保留`model_dir`和`AI_MAKER_MODEL_DIR`覆盖方式。
+- 新增52号图像预览和53号手势预览，使用电脑摄像头显示结果。安装包共附带22个示例。
+
 ## 2026-12-11 — 普通电脑统一下载入口
 
 - 新增一条pip安装指令：直接下载GitHub main中的SDK并通过清华镜像自动安装全部Python依赖，无需先下载工程或安装Git。
