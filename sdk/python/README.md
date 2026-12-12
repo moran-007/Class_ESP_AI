@@ -1,6 +1,16 @@
 # AI 小创客本地 Python SDK
 
-本分支 SDK **0.18.0+sessionpins** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+本分支 SDK **0.18.0+sessionpins.1** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+
+<!-- sd-integration:sdk-overview:begin -->
+本轮未发布源码增加 `sd_files=true` 对应的 `robot.sd.mount/create_test_directory/write_bytes/write_text/read_bytes/read_text/list_files/abort_upload`。文件操作限 `/ai_maker_test`，只向本次会话新建目录独占创建ASCII文件名，不覆盖、不删除、不格式化；最多1MiB/文件、768字节/上传块、长度与CRC32提交校验，失败保留部分文件且不自动重发。普通控制会话中使用，只有 `status()`为只读缓存；挂载后保留SD引脚声明，`release()`负责卸载清理。
+
+文件操作/清理首次观察到CD拔卡后锁存 `NO_CARD`，插回也不续用旧挂载，须成功 `release()`后重新 `mount()`。旧挂载不向替换卡继续事务，文件系统/主机/GPIO分阶段清理，失败保留owner，release耗时同样补偿租约。未观察到的瞬间拔插不能保证检测；异常可能留下部分文件，不自动删除或重发，不声明热插拔无损或掉电恢复能力。
+
+[31_sd_media.py](../../examples/portable/31_sd_media.py)在SD卡存BMP/TXT/WAV、读回SHA256并通过电脑中继显示图片、中文文字及音频元数据；不依赖Pillow或本机素材，不启动当前PCB Codec播声，也不是脱机播放。[硬件入口](../../tests/hardware/06_sd_media.py)需 `--port COM12 --run` 才连接执行。当前SD和TFT固定接线、完整参数/返回/错误及分项验证见 [开发指南](../../docs/开发指南.md#sd-文件写入与媒体显示本次未发布扩展) 和 [PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)。引脚复用本轮仅判断，不切换模式或改GPIO；`physical_verified=False`保留。
+
+上一轮未发布扩展提供 `robot.sd.probe/status/release`，需要 `sd_probe=true`。默认按当前PCB四位SDMMC `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`、20MHz探测，读取物理容量与首扇区CRC32后释放引脚；probe不挂载文件系统、不写卡/格式化/NVS。检查 `read_ok and cleanup_ok`，无卡或读失败仍返回带error的诊断报告。`status()`可用于只读Robot，仅取缓存；probe/release要求控制会话，不自动重试。可复制程序：[30_sd_probe.py](../../examples/portable/30_sd_probe.py)；[完整参数与错误](../../docs/开发指南.md#sd-卡只读探测本次未发布扩展)、[当前PCB接线](../../docs/SD卡测试与接线.md)。probe-only固件的 `sd_files=false`，须升级本轮源码固件才获得文件API；旧PCB示例接线不作为本次测试基线，实物结果须独立验证。
+<!-- sd-integration:sdk-overview:end -->
 
 当前SDK为 **0.12.0**，教学固件 **0.11.0** 新增 `session_pin_claims=true`，按当前独立程序申请引脚。本版由国内下载站分发，历史 **0.11.0** 下载保留：[阿里云SDK下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)。交互页面、音频协作和板端网络时钟仍需教学固件0.10.0对应能力；SDK不会自动刷写固件。
 

@@ -4,6 +4,58 @@
 
 电脑端公开入口包括 `open_labs`、`open_lab`、`copy_examples`、`ImageTrainer`、`Vision`、`recognize_image`、`recognize_gesture` 和模型校验/准备函数。用途、参数、返回值、错误、限制和短例见[训练接口](可视化训练与统一SDK.md)、[识别接口](Python识别函数.md)与[硬件协同接口](AI实验与硬件协同.md)。
 
+## SD 测试文件 API 与媒体显示（本次未发布扩展）
+
+同时需要本轮源码SDK与固件 `sd_files=true`。默认GPIO为 `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`，固定4位、20MHz；TFT为 `SCLK10/MOSI11/RST7/DC21/CS14/BL6`，面板ST7789 240×320、rotation=1。完整最短代码见 [开发指南](开发指南.md#sd-文件写入与媒体显示本次未发布扩展)，逐板接线及复用边界见 [引脚说明](PCB引脚占用与复用说明.md)。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.sd.mount(*, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000)` | 参数规则同probe；成功后保持文件系统挂载和引脚声明，返回SD状态报告，检查 `filesystem_mounted`，不是用probe的首扇区 `read_ok` 代替挂载判断。失败不格式化。 |
+| `robot.sd.create_test_directory(name=None)` | 新建 `/ai_maker_test/<name>`，返回 `{"path":目录路径}`；省略名称由SDK生成32位UUID十六进制名称，显式名称为16～32个小写十六进制字符；已存在即拒绝。本会话只向自己新建的目录写文件。 |
+| `robot.sd.write_bytes(path, data)` | data为bytes，最多1MiB；只接受本会话新目录内合法ASCII文件名，以独占新建方式创建，不覆盖。最多768字节/块有序上传，提交验证长度与CRC32；返回 `path/bytes/size/crc32` 字典。 |
+| `robot.sd.write_text(path, text)` | 将str按UTF-8编码，不加BOM、不转换换行；其余同write_bytes，返回同结构。字节上限不是字符数上限。 |
+| `robot.sd.read_bytes(path)` | 读取合法测试命名空间路径，返回字节内容；不开放任意整卡路径。 |
+| `robot.sd.read_text(path)` | 读取并按UTF-8解码，返回文字；文件名仍用ASCII，内容可用中文。 |
+| `robot.sd.list_files(directory)` | 列出合法测试命名空间目录，返回 `[{"name":名称,"size":字节数,"directory":bool}, ...]`，分页每次8项、总上限256项；读取旧测试目录不授予对其写入权限。 |
+| `robot.sd.abort_upload()` | 关闭尚未提交的上传并保留部分文件，不删除；返回 `path/bytes/size`。没有活动上传时为 `path=""/bytes=0/size=0`。 |
+| `robot.sd.status()` / `release()` | status仍为无GPIO副作用的缓存查询；挂载时 `filesystem_mounted=True`，probe结束及卸载成功为False。release需要控制会话，成功卸载/清理，失败保留软件声明。 |
+
+文件路径限定 `/ai_maker_test/<name>/<filename>`；filename为1～64个ASCII字符，首字符为字母或数字，后续仅字母、数字、下划线、点和横线，禁止 `..`、多层子目录和其他整卡路径。文件操作都要求当前控制会话；只有status允许只读Robot。上传失败会abort关闭句柄并保留部分文件，不删除、不自动重发；再次执行使用新目录和新文件名。无能力/参数/回执问题分别抛 `UnsupportedCapability`、`ValueError`、`ProtocolError`；板端会话、路径、已存在文件、读写、长度/CRC32及清理错误通过 `DeviceError`报告，原文件不被覆盖。
+
+同一次挂载最多创建8个新目录，读取/列表文件上限为1MiB，目录列表总上限256项。挂载状态下 `filesystem_mounted=True/pins_claimed=True/cleanup_ok=True`可以同时成立：cleanup_ok表示没有清理故障，不表示已释放。`read_text()`使用严格UTF-8，非法编码抛 `UnicodeDecodeError`。常见板端错误为 `SD_NOT_MOUNTED`、`NO_CARD`、`FILE_EXISTS`、`FILE_NOT_FOUND`、`SD_DIRECTORY_LIMIT`、`SD_UPLOAD_ACTIVE/SD_UPLOAD_REQUIRED`、`SD_OFFSET_MISMATCH`、`SD_SIZE_MISMATCH`、`SD_CRC_MISMATCH`、`SD_IO_ERROR`；挂载阶段另可能报告 `SD_MOUNT_FAILED`，具体状态见SD报告error。
+
+文件操作/清理通过CD首次观察到拔卡后锁存 `NO_CARD`，卡重新插入也拒绝继续旧挂载；先成功 `release()`再 `mount()`建立新的SD挂载生命周期，旧目录不会因此恢复写授权。文件系统、主机、GPIO分阶段清理，失败保留owner，清理重试不复用已消费的旧卡上下文；release同步耗时同样补偿租约。此机制不保证识别未被观察到的瞬间拔插，不保证热插拔无损或掉电恢复；异常时可能留部分文件，不自动删除或重发。status是缓存，不能用其旧报告证明卡当前仍在槽内。
+
+示例 [31_sd_media.py](../examples/portable/31_sd_media.py) 与 [06_sd_media.py](../tests/hardware/06_sd_media.py)在卡中保存BMP/TXT/WAV，读回SHA256比较后，通过电脑解码和现有 `display.bitmap/text` 显示图片、中文文字、音频名称/大小/时长；不依赖Pillow，不进行Codec声音播放，也不是脱机媒体执行。数据保留在新测试目录。没有删除/格式化/1位或SPI切换/任意GPIO复用/固化SD指令。软件实现、自动化、目标编译、板端与人工显示分开记录，结果以各分支记录为准，见 [验证记录](verification.md)；`physical_verified=False`保留。
+
+媒体演示辅助函数位于 `ai_robot.sd_media`，直接导入模块不会连接设备或写卡：
+
+| 辅助函数 | 参数、返回与限制 |
+|---|---|
+| `test_assets()` | 无参数，返回 `{文件名:bytes}`：64×48彩色 `test.bmp`、中文UTF-8 `notice.txt`、0.4秒/16000Hz/单声道PCM16 `tone.wav`，内容在内存生成，不保存本机素材。 |
+| `decode_test_bmp(payload)` | payload为bytes，返回 `(width,height,RGB565大端字节)`。只接受宽高1～320、24位无压缩、40字节DIB且没有调色板的正高度BMP，并校验长度与行填充；不支持JPEG/PNG或任意BMP变种，非法输入抛ValueError。 |
+| `run_media_test(robot, *, sd_pins=None, display_pins=None, hold_seconds=3)` | 使用已连接Robot；默认参数为当前PCB完整SD/TFT接线，建议换板时显式传完整字典。hold_seconds为0～60的有限秒数。需sd_files、display_bitmap、session_pin_claims能力；执行新目录写卡、读回SHA256、列表、图片/文字/音频元数据显示，最后卸载SD和停止屏幕驱动。返回含passed、directory、files、listing、audio、display及清理回执的报告；失败抛异常，保留测试资产，不返回虚假passed。屏幕声明由会话退出继续清理，不调用会写NVS的display.unconfigure。 |
+
+辅助函数的 `passed=True`只表示上述软件检查与驱动命令完成，`display.state="commanded"/physical_verified=False`保持原义；WAV元数据的 `playback_performed=False`表示没有声音播放。屏幕显示后默认等待3秒再清理，实际画面需人工确认。
+
+<!-- sd-integration:api:begin -->
+## SDMMC 只读探测 API（本次未发布扩展）
+
+需要本次源码 SDK 及声明 `sd_probe=true` 的教学固件。当前 PCB 以参考项目 `hardware_pins.h` 为准：SD 四位 `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`；屏幕使用 `SCLK10/MOSI11/RST7/DC21/CS14/BL6`。完整接线及最短程序见 [SD指南](开发指南.md#sd-卡只读探测本次未发布扩展) 和 [PCB测试配置](SD卡测试与接线.md)。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.sd.probe(*, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000)` | 控制会话内单次探测；六根总线 GPIO 须为互异、有效且非保留的整数，CD同样互异，实际未接检测时才允许 `cd=-1`；频率为整数400～20000kHz，固定四位。卡检测低有效；卡初始化后用DMA内存读第0扇区、算CRC32并释放引脚；返回下述报告，不写卡、不挂载文件系统、不保存配置。 |
+| `robot.sd.status()` | 无参数；读取上次缓存报告，不刷新CD或操作GPIO，可用于只读Robot。 |
+| `robot.sd.release()` | 无参数；控制会话内重试释放SDMMC和遗留GPIO，成功返回更新报告；失败抛 `DeviceError(code="HARDWARE_ERROR")`并保留故障占用，可查询status，不能复用相关引脚。 |
+
+三者返回字典：`tested:bool`、`present:bool|None`、`initialized/read_ok/cleanup_ok/pins_claimed:bool`、`card_type`、`capacity_bytes:uint64`、`sector_size:uint32`、`sector0_crc32:uint32`、`error:str`、`pins`、`frequency_khz`、`bus_width=4`、`filesystem_mounted:bool`、`physical_verified=False`。probe结果的 `filesystem_mounted=False`，本轮文件扩展的挂载状态可为True，卸载成功为False。容量指物理卡，不能当成FAT可用空间；CRC32未与已知值比较时不能当成整卡内容验收。无卡或底层读失败通过报告的 `error` 表示，必须 `read_ok and cleanup_ok` 才算本次自动探测通过。
+
+缺能力抛 `UnsupportedCapability`；SDK非法参数抛 `ValueError`；无效回执抛 `ProtocolError`；板端非法参数、会话、维护或占用问题返回 `DeviceError`，冲突不改已有配置。报告故障码为 `NO_CARD/SD_HOST_FAILED/SD_SLOT_FAILED/SD_INIT_FAILED/DMA_ALLOCATION_FAILED/SD_READ_FAILED/SD_CLEANUP_FAILED`。同步探测可能持续数秒，示例的 `timeout=15`只是SDK等待上限，IDF同步调用没有本项目统一总deadline。超时不表示取消，板端可能仍在执行；status是缓存，旧报告不能证明本轮完成或未执行，动作不自动重试。只读连接不能执行probe/release，动作录制及保存Program也不包含SD指令。
+
+可复制程序：[30_sd_probe.py](../examples/portable/30_sd_probe.py)；命令行硬件检查：[05_sd.py](../tests/hardware/05_sd.py)。上一轮probe-only固件的 `sd_files=false` 不提供文件接口，本轮 `sd_files=true`另见上节；probe本身保持只读。格式化和热插拔服务仍未提供。探测的实现、自动化检查与实物确认分别见 [验证记录](verification.md#sdmmc-只读探测本次未发布扩展)，历史只读结果不推广为本轮写卡或显示通过。
+<!-- sd-integration:api:end -->
+
 当前主教学版本为 **SDK0.12.0 / 教学固件0.11.0**。新能力 `session_pin_claims=true`按当前程序声明引脚，旧接线定义不预占；原子配置、兼容保存、错误及生命周期见第1、4、5、9节和[开发指南](开发指南.md#每个程序只申请自己使用的引脚)。本轮软件/目标编译、实板回执及实物效果分别见[验证记录](verification.md)，本版由[国内下载页](https://voice.bsnlch.xyz/downloads/ai-maker-sdk/)分发，历史下载保留。以下0.11.0/0.10.1等段落为历史增量说明。
 
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。

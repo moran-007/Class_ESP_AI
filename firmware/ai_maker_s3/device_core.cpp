@@ -163,6 +163,7 @@ bool DeviceCore::stopOutputs() {
   program_counter_.active = false;
   clearProgramPage();
   const bool audio_stopped = releaseAudioDevice(false);
+  const bool sd_stopped = releaseSdDevice();
   bool display_stopped = true;
   if (display_active_ || !display_driver_ok_) {
     display_stopped = hardware_.releaseDisplay();
@@ -185,7 +186,7 @@ bool DeviceCore::stopOutputs() {
     if (servo.active) hardware_.releasePin(servo.pin);
     servo.active = false;
   }
-  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped;
+  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && sd_stopped;
   if (stopped) restoreProgramConfiguration();
   return stopped;
 }
@@ -217,6 +218,7 @@ const ServoSpec* DeviceCore::savedServo(const std::string& name) const {
 }
 std::string DeviceCore::pinOwner(int pin) const {
   if (reservedPin(pin)) return "system";
+  if (sdPin(pin)) return "sd";
   if (audioPin(pin)) return pin == audio_.din ? "audio:mic_in" : "audio:output";
   if (displayPin(display_, pin)) return "display";
   if (const auto* servo = servoForPin(pin)) return "servo:" + servo->name;
@@ -230,7 +232,7 @@ void DeviceCore::clearSessionConfiguration() {
 bool DeviceCore::displayConflict(const DisplaySpec& display, std::string& error) const {
   for (int pin : displayPins(display)) {
     if (pin < 0) continue;
-    if (modes_[pin] != PinMode::Unset || servoForPin(pin) || audioPin(pin)) {
+    if (modes_[pin] != PinMode::Unset || servoForPin(pin) || audioPin(pin) || sdPin(pin)) {
       error = "Display GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin); return true;
     }
   }
@@ -243,7 +245,7 @@ bool DeviceCore::displayConflict(const DisplaySpec& display, std::string& error)
 }
 bool DeviceCore::servoConflict(const ServoSpec& servo, std::string& error) const {
   const auto* other = servoForPin(servo.pin);
-  if (modes_[servo.pin] != PinMode::Unset || displayPin(display_, servo.pin) || audioPin(servo.pin) ||
+  if (modes_[servo.pin] != PinMode::Unset || displayPin(display_, servo.pin) || audioPin(servo.pin) || sdPin(servo.pin) ||
       (other && other->name != servo.name)) {
     error = "Servo GPIO " + std::to_string(servo.pin) + " is claimed by " + pinOwner(servo.pin); return true;
   }
@@ -470,7 +472,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     auto builtin = data["builtin_led"].to<JsonObject>();
     builtin["type"] = "ws2812"; builtin["pin"] = kBuiltinRgbPin; builtin["max_component"] = 32;
     builtin["physical_verified"] = false;
-    for (const auto* name : {"sd", "student_web", "ai"}) caps[name] = false;
+    caps["sd"] = hardware_.sdAvailable(); caps["sd_probe"] = hardware_.sdAvailable(); caps["sd_files"] = hardware_.sdFilesAvailable();
+    for (const auto* name : {"student_web", "ai"}) caps[name] = false;
     auto limits = data["limits"].to<JsonObject>();
     limits["line_bytes"] = kMaxLine; limits["servos"] = kMaxServos;
     limits["program_bytes"] = kMaxProgramBytes; limits["program_steps"] = 64;
@@ -488,6 +491,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     data["session_active"] = !session_.empty(); data["maintenance"] = maintenance_;
     data["storage_fault"] = storage_fault_; data["config_revision"] = revision_;
     writeAudioInfo(data["audio"].to<JsonObject>());
+    writeSdInfo(data["sd"].to<JsonObject>());
     writeProgramInfo(data["program"].to<JsonObject>());
     auto led = data["led"].to<JsonObject>();
     led["red"] = led_[0]; led["green"] = led_[1]; led["blue"] = led_[2];
@@ -551,6 +555,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     writeConfig(data["session_config"].to<JsonObject>()); return;
   }
   if (op == "wifi.status") return dispatchWifi(op, args, response, now_ms);
+  if (op == "sd.status") return dispatchSd(op, args, response);
   if (op == "clock.status") return dispatchClock(op, args, response);
   if (op == "pages.info") return writePagesInfo(data);
   if (op == "audio.info") return writeAudioInfo(data);
@@ -575,6 +580,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (session_.empty() || session != session_) return fail(response, "SESSION_REQUIRED", "Session is missing, expired or not the owner");
   if (!internal_program_action_) last_seen_ms_ = now_ms;
   if (op == "session.heartbeat") { data["lease_ms"] = kLeaseMs; return; }
+  if (op == "sd.release") return dispatchSd(op, args, response);
   if (op == "device.restore_defaults") return dispatchRestore(args, response);
   if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
@@ -646,6 +652,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
   if (maintenance_) return fail(response, "MAINTENANCE_REQUIRED", "Hardware operations are disabled in maintenance");
+  if (op.compare(0, 3, "sd.") == 0) return dispatchSd(op, args, response);
   if (op.compare(0, 8, "display.") == 0) return dispatchDisplay(op, args, response);
   if (op == "led.set" || op == "led.off") {
     std::array<int, 3> next{};
@@ -693,7 +700,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const int pin = args["pin"].as<int>();
   if (!validPin(pin)) return fail(response, "PIN_INVALID", "GPIO does not exist on ESP32-S3");
   if (reservedPin(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
-  if (servoForPin(pin) || displayPin(display_, pin) || audioPin(pin)) {
+  if (servoForPin(pin) || displayPin(display_, pin) || audioPin(pin) || sdPin(pin)) {
     const auto message = "GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin);
     return fail(response, "RESOURCE_CONFLICT", message.c_str());
   }

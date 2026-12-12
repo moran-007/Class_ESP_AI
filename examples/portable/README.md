@@ -4,7 +4,7 @@ SDK0.12.0 / 主教学固件0.11.0：示例可从国内下载站获取；29展示
 
 ## AI 实验室示例
 
-用 `copy_examples('AI示例')` 复制 22 个 AI 示例。可运行 [52_image_preview.py](52_image_preview.py) 或 [53_gesture_preview.py](53_gesture_preview.py) 检查电脑摄像头和预览。无线和 AI 示例的编号可能重叠，按完整文件名选择。训练与协同示例见[分支使用说明](../../docs/AI实验室分支使用说明.md)。
+用 `copy_examples('AI示例')` 复制 22 个 AI 示例。可运行 [52_image_preview.py](52_image_preview.py) 或 [53_gesture_preview.py](53_gesture_preview.py) 检查电脑摄像头和预览。训练与协同示例见[分支使用说明](../../docs/AI实验室分支使用说明.md)。
 
 实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
@@ -42,9 +42,15 @@ SDK0.12.0 / 主教学固件0.11.0：示例可从国内下载站获取；29展示
 | [27_restore_defaults.py](27_restore_defaults.py) | SDK0.10.1 / 固件0.9.1。默认只读查询；改ACTION后清课程数据并重启，KEEP_WIFI/BOOT_ORIGINAL分别选择保留网络或启动原教学镜像。 |
 | [28_ai_pages_clock.py](28_ai_pages_clock.py) | SDK0.11.0 / 固件0.10.0。默认打印模型；--run保存网络、NTP与新Program，自动两次文字提问、四页实时切换、板端跨页秒数和分段回答播报；旧Program备份到报告目录。 |
 | [29_session_pins.py](29_session_pins.py) | SDK0.12.0 / 固件0.11.0及session_pin_claims。无屏幕时GPIO4作普通输出，展示GPIO与舵机会话声明的双向冲突；不移动舵机、不改持久接线。 |
+| [30_sd_probe.py](30_sd_probe.py) | 本次源码SDK/教学固件及sd_probe能力。按当前PCB四位SDMMC1/8/13/2/9/12、CD5进行卡初始化、容量和首扇区只读CRC32测试；20MHz，结束释放引脚，不写卡/格式化/挂载文件系统。 |
+| [31_sd_media.py](31_sd_media.py) | 本轮源码SDK/教学固件及sd_files能力。在新测试目录独占写入BMP/TXT/WAV，读回SHA256，再经电脑中继显示图片、中文文字与音频元数据。SD1/8/13/2/9/12/CD5；TFT10/11/RST7/DC21/CS14/BL6，ST7789 240×320、rotation1。不覆盖/删除/格式化，不播Codec声音，资产留卡。 |
 | [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
+
+SD媒体测试使用当前PCB明确接线，不依赖本机素材文件或配置窗口；显示由电脑解码后发送，不是脱机执行。软件owner为空不证明焊接线路电气空闲；[PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)仅给可行性判断，本轮不执行引脚复用或模式切换。
+
+媒体测试不做现场拔插：文件操作/清理首次观察到CD拔卡后锁存NO_CARD，插回卡也需成功release后重新mount，不继续旧上传。清理失败保留owner；未观察到的瞬间拔插不能保证检测，异常可能留部分文件，不自动删除/重发，不构成热插拔无损或掉电耐久测试。
 
 SDK0.12.0配合固件0.11.0时，display/servo.set只声明本次会话，不再写持久接线；audio.set同样按当前占用检查。正常关闭程序后临时声明释放，历史参数不挡新的GPIO实验。原子set不主动进入维护、不停无关输出，失败先报RESOURCE_CONFLICT；旧固件仍沿用维护/持久映射预占流程。开机页面只在用户明确启用后按已连接屏幕工作。
 

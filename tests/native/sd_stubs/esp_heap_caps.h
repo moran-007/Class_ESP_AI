@@ -1,0 +1,6 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+constexpr uint32_t MALLOC_CAP_DMA = 8, MALLOC_CAP_INTERNAL = 2048;
+void* heap_caps_malloc(size_t, uint32_t);
+void heap_caps_free(void*);

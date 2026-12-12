@@ -19,6 +19,7 @@ from .errors import (
 from .transport import SerialTransport, Transport
 from .pages import Pages
 from .audio import Audio
+from .sd import Sd
 from .program import Programs
 from .wifi import Wifi
 from .voice import RobotVoice
@@ -28,7 +29,7 @@ MAX_LINE = 4096
 PROTOCOL_VERSION = 1
 FAMILY = "ai-maker-s3"
 READ_ONLY_OPS = frozenset({"device.info", "device.status", "pins.list", "config.get",
-                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status"})
+                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status", "sd.status"})
 
 
 def _integer(value: int, label: str, minimum: int, maximum: int) -> int:
@@ -96,6 +97,7 @@ class Robot:
         self.display = _Display(self)
         self.pages = Pages(self)
         self.audio = Audio(self)
+        self.sd = Sd(self)
         self.program = Programs(self)
         self.wifi = Wifi(self)
         self.clock = Clock(self)

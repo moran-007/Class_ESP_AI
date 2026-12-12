@@ -1,6 +1,6 @@
 # AI 实验室分支使用说明
 
-本分支 `codex/teaching-session-pins` 使用 SDK **0.18.0+sessionpins**。十二个实验室、内置图像和手势模型及 32—53 号 AI 示例来自同一套电脑端实现。用本分支源码安装能同时保留该分支的设备接口。
+本分支 `codex/teaching-session-pins` 使用 SDK **0.18.0+sessionpins.1**。十二个实验室、内置图像和手势模型及 32—53 号 AI 示例来自同一套电脑端实现。用本分支源码安装能同时保留该分支的设备接口。
 
 在本分支目录用目标 Python 运行一次：
 

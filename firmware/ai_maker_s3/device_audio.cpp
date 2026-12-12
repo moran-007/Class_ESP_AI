@@ -86,7 +86,7 @@ void DeviceCore::dispatchAudio(const std::string& op, JsonObjectConst args, Json
         return fail(response, "CONFIG_INVALID", "Audio signals must use distinct GPIOs");
       if (servoForPin(pin) || (display_.enabled && (pin == display_.sck || pin == display_.mosi ||
           pin == display_.cs || pin == display_.dc || pin == display_.rst || pin == display_.backlight)) ||
-          modes_[pin] != PinMode::Unset) {
+          modes_[pin] != PinMode::Unset || sdPin(pin)) {
         const auto message = "Audio GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin);
         return fail(response, "RESOURCE_CONFLICT", message.c_str());
       }

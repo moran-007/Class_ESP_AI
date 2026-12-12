@@ -1,5 +1,17 @@
 # 本地 USB 协议 v1
 
+<!-- sd-media-root:usb:begin -->
+## SD 测试文件扩展（本次未发布）
+
+`sd_files=true`新增受限FAT文件操作：`sd.mount`、`sd.directory.create`、`sd.file.begin/write/commit/abort/read`、`sd.files.list`，均需要控制会话。只有`sd.status`是缓存只读查询；`sd.probe`仍保持不挂载、不写卡的旧语义。文件仅限专用测试命名空间，写入只能独占创建，不能覆盖、删除或格式化；上传/读回有界且无自动重发。字段、错误、清理和能力门禁见 [SD协议](sd-v1.md)。
+<!-- sd-media-root:usb:end -->
+
+<!-- sd-integration:sd-usb:begin -->
+## SDMMC 探测扩展（本次未发布）
+
+`device.info.capabilities.sd_probe=true` 表示提供四位SDMMC只读诊断，`sd_files=false` 表示没有文件系统接口。`sd.status {}`不要求会话，只返回上次缓存；`sd.probe`与`sd.release`要求当前控制会话。参数、资源冲突、故障报告、DMA与清理规则见 [SD协议](sd-v1.md)。原有外设和会话语义保持；旧固件不能因安装新SDK而自动获得此能力。
+<!-- sd-integration:sd-usb:end -->
+
 固件家族 `ai-maker-s3`，当前源码版本 `0.11.0`，协议仍为v1，配套SDK0.12.0。新增 `session_pin_claims=true`：每个控制会话只声明实际使用的外设；历史NVS接线不占新程序的GPIO。基础接口保留；屏幕、页面、音频、固化和配网按 `device.info.capabilities`查询。Arduino-ESP32 3.3.12；默认原生USB CDC，可显式构建USB转UART115200版本。参见[屏幕](display-v1.md)、[页面](pages-v1.md)、[音频](audio-v1.md)、[固化](program-v1.md)、[固化页面与变量](program-pages-v2.md)和[Wi-Fi配网](wifi-v1.md)。
 
 V0.4新增能力 `pages/page_images/page_startup/display_bitmap=true`。`display.bitmap`以RGB565大端base64传输最多384像素小块；SDK据实际屏幕分块整帧。`pages.*`为不执行代码的JSON页面传输、保存和显示。未持有控制会话且非维护时，可显示明确启用的默认页；关闭会话/租约到期会先释放运行输出，再恢复默认页。进入会话后默认页让出屏幕。此行为不包含舵机程序自动恢复。

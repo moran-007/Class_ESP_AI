@@ -3,6 +3,7 @@
 #include "board_rgb.h"
 #include "board_display.h"
 #include "board_audio.h"
+#include "board_sd.h"
 #include "board_clock.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -44,6 +45,20 @@ class EspHardware final : public Hardware {
   bool finishAudioPlayback() override { return audio_.finishPlayback(); }
   bool stopAudioIO() override { return audio_.stopIO(); }
   bool releaseAudio() override { return audio_.release(); }
+  bool sdAvailable() const override { return true; }
+  uint32_t monotonicMs() const override { return millis(); }
+  SdSnapshot probeSd(const SdSpec& spec) override { return sd_.probe(spec); }
+  bool releaseSd() override { return sd_.release(); }
+  bool sdFilesAvailable() const override { return true; }
+  bool sdFilesystemMounted() const override { return sd_.filesystemMounted(); }
+  SdSnapshot mountSd(const SdSpec& spec) override { return sd_.mount(spec); }
+  SdFileResult sdCreateDirectory(const std::string& name) override { return sd_.createDirectory(name); }
+  SdFileResult sdUploadBegin(const std::string& path, uint32_t size, uint32_t crc) override { return sd_.uploadBegin(path, size, crc); }
+  SdFileResult sdUploadChunk(uint32_t offset, const std::string& data) override { return sd_.uploadChunk(offset, data); }
+  SdFileResult sdUploadCommit() override { return sd_.uploadCommit(); }
+  SdFileResult sdUploadAbort() override { return sd_.uploadAbort(); }
+  SdFileResult sdReadFile(const std::string& path, uint32_t offset, uint32_t bytes) override { return sd_.readFile(path, offset, bytes); }
+  SdFileResult sdListFiles(const std::string& path, uint32_t offset, uint32_t limit) override { return sd_.listFiles(path, offset, limit); }
   bool wifiAvailable() const override { return true; }
   bool loadWifi(std::string& profile) override;
   bool saveWifi(const std::string& profile) override;
@@ -74,6 +89,7 @@ class EspHardware final : public Hardware {
   BoardRgb rgb_{kBuiltinRgbPin};
   BoardDisplay display_;
   BoardAudio audio_;
+  BoardSd sd_;
   BoardClock clock_;
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
   bool attach(int pin, bool servo);
