@@ -97,6 +97,22 @@ bool BoardDisplay::begin(const DisplaySpec& spec) {
   return true;
 }
 
+bool BoardDisplay::rotation(int value) {
+  if (!available() || value < 0 || value > 3) return false;
+  DisplaySpec next = spec_;
+  next.rotation = value;
+  int width = 0, height = 0;
+  if (!dimensions(next, width, height)) return false;
+  panel_->setRotation(value);
+  if (panel_->width() != width || panel_->height() != height) {
+    ready_ = false;
+    return false;
+  }
+  panel_->fillScreen(ST77XX_BLACK);
+  spec_.rotation = value;
+  return true;
+}
+
 bool BoardDisplay::fill(uint16_t color) {
   if (!available()) return false;
   panel_->fillScreen(color);

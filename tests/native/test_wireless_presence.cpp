@@ -63,8 +63,30 @@ void proveWrapAndExhaustion() {
   late.reset(300); late.setReady(true, 0xffffff00U); late.nextProbe(0xffffff00U, sequence);
   check(!late.acceptAck(400, 300, sequence, 0x158U) && !late.connected(0x158U), "late first Ack across wrap never lights online");
 }
+void provePeerEpochFence() {
+  using namespace ai_maker;
+  WirePeerEpoch peer;
+  check(peer.nonce() == 0 && !peer.confirmProbe(0, 1) && !peer.confirmProbe(100, 0) &&
+        !peer.confirmHandshake(0, 1) && peer.nonce() == 0,
+        "invalid nonce or sequence never confirms a peer epoch");
+  check(peer.confirmHandshake(50, 0) && peer.nonce() == 50,
+        "first authenticated handshake accepts a zero watermark before any probe is allocated");
+  check(peer.confirmProbe(100, 1) && peer.nonce() == 100, "Probe 1 confirms old peer boot");
+  check(peer.confirmHandshake(200, 1) && peer.nonce() == 200, "current matched HelloAck confirms new boot and probe floor");
+  check(!peer.confirmProbe(100, 1) && peer.nonce() == 200,
+        "late old ProbeAck allocated before new HelloAck cannot roll event target back");
+  check(peer.confirmProbe(200, 1) && peer.nonce() == 200, "same-epoch ProbeAck remains valid");
+  check(peer.confirmProbe(300, 2) && peer.nonce() == 300, "a newly allocated Probe 2 can confirm another boot");
+  check(!peer.confirmProbe(200, 1) && peer.nonce() == 300, "new probe epoch also fences older observations");
+  check(peer.confirmHandshake(400, 5) && peer.confirmProbe(400, 4) &&
+        !peer.confirmProbe(300, 5) && peer.nonce() == 400, "same-peer old observation cannot lower the probe floor");
+  check(peer.confirmHandshake(400, 0) && !peer.confirmProbe(300, 5), "handshake watermark cannot lower an established floor");
+  check(peer.confirmProbe(500, 6) && peer.nonce() == 500, "future fresh probe can still follow a handshake fence");
+  WirePeerEpoch rebuilt;
+  check(rebuilt.nonce() == 0 && rebuilt.confirmProbe(600, 1), "new Impl starts with empty independent epoch state");
+}
 }
 int main() {
-  proveChallenge(); proveWrapAndExhaustion();
+  proveChallenge(); proveWrapAndExhaustion(); provePeerEpochFence();
   std::cout << "Wireless presence: fresh challenges, replay refusal, one-way silence, expiry, reconnect, wrap and exhaustion passed\n";
 }

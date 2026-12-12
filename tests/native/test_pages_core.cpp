@@ -334,6 +334,41 @@ void clear_is_maintenance_only_and_preserves_hardware_configuration() {
   require(!rebooted.info()["data"]["saved"].as<bool>() && rebooted.ok("device.status")["data"]["maintenance"].as<bool>(), "cleared state reboots in maintenance without pages");
 }
 
+void runtime_rotation_keeps_saved_pages_and_restores_default_canvas() {
+  PageHardware h; Channel c(h); c.open(); c.configure(); c.upload(project());
+  c.ok("pages.startup", R"({"enabled":true})");
+  const auto stored = h.state;
+  const auto slots = h.test_slots;
+  const auto saves = h.saves;
+  const auto page_crc = c.info()["data"]["crc32"].as<std::string>();
+  c.ok("pages.show", R"({"id":"home"})");
+  c.ok("pages.text", R"({"id":"title","text":"Runtime override"})");
+  c.ok("display.rotation", R"({"rotation":0})");
+  require(c.info()["data"]["shown_page"] == "" && !c.info()["data"]["standalone_active"].as<bool>(),
+          "turning clears runtime page ownership and text override");
+  c.error("pages.show", R"({"id":"home"})", "CONFIG_INVALID");
+  c.error("pages.text", R"({"id":"title","text":"cannot update"})", "INVALID_ARGUMENT");
+  require(c.info()["data"]["crc32"] == page_crc && c.info()["data"]["startup_enabled"] == true &&
+          h.state == stored && h.test_slots == slots && h.saves == saves,
+          "rotation and failed page rendering cannot change saved page/configuration/policy");
+  c.ok("display.rotation", R"({"rotation":1})");
+  c.ok("pages.show", R"({"id":"home"})");
+  require(h.texts.back() == "Saved", "restored landscape page uses saved text, not old runtime override");
+  c.ok("display.rotation", R"({"rotation":0})");
+  c.ok("session.close");
+  auto status = c.ok("device.status");
+  require(status["data"]["display"]["rotation"] == 1 && status["data"]["display"]["width"] == 160 &&
+          status["data"]["display"]["height"] == 128 && status["data"]["display"]["active"] == true &&
+          status["data"]["pages"]["shown_page"] == "home" && h.display.rotation == 1,
+          "closing portrait session resumes original landscape default page");
+  c.open(); c.ok("display.begin"); c.ok("display.rotation", R"({"rotation":0})");
+  c.now += ai_maker::kLeaseMs; c.core.tick(c.now);
+  status = c.ok("device.status");
+  require(status["data"]["display"]["rotation"] == 1 && status["data"]["pages"]["shown_page"] == "home" &&
+          h.state == stored && h.test_slots == slots && h.saves == saves,
+          "lease timeout also restores saved page orientation without persistence");
+}
+
 void corrupt_page_slot_enters_maintenance_without_motion() {
   for (const std::string fault : {"missing", "crc", "metadata", "default_id", "geometry"}) {
     PageHardware h; Channel c(h); c.open(); c.configure(true); c.upload(project());
@@ -373,6 +408,22 @@ void corrupt_page_slot_enters_maintenance_without_motion() {
             "repaired metadata stays free of orphan startup across another reboot: " + fault);
   }
 }
+void failed_startup_save_does_not_claim_an_unused_saved_screen() {
+  PageHardware h; Channel c(h); c.open(); c.configure(); c.upload(project());
+  c.ok("session.close"); c.open();
+  const auto before = c.ok("config.get");
+  h.save_ok = false;
+  c.error("pages.startup", R"({"enabled":true,"id":"home"})", "STORAGE_ERROR");
+  auto after = c.ok("config.get");
+  std::string previous_data, current_data;
+  serializeJson(before["data"], previous_data); serializeJson(after["data"], current_data);
+  require(current_data == previous_data,
+          "failed startup save retains persistent definitions and runtime claims");
+  require(!c.info()["data"]["startup_enabled"].as<bool>() && h.begins == 0,
+          "failed enable cannot start a display or enable startup");
+  c.ok("gpio.setup", R"({"pin":4,"mode":"output"})");
+  h.save_ok = true;
+}
 }  // namespace
 
 int main() {
@@ -386,9 +437,11 @@ int main() {
       {"expiry_restores_default_and_discards_uncommitted_upload", expiry_restores_default_and_discards_uncommitted_upload},
       {"maintenance_survives_boot_and_geometry_change_disables_startup", maintenance_survives_boot_and_geometry_change_disables_startup},
       {"runtime_text_is_not_persisted_and_has_strict_bounds", runtime_text_is_not_persisted_and_has_strict_bounds},
+      {"runtime_rotation_keeps_saved_pages_and_restores_default_canvas", runtime_rotation_keeps_saved_pages_and_restores_default_canvas},
       {"resume_failure_and_cleanup_failure_are_visible", resume_failure_and_cleanup_failure_are_visible},
       {"clear_is_maintenance_only_and_preserves_hardware_configuration", clear_is_maintenance_only_and_preserves_hardware_configuration},
-      {"corrupt_page_slot_enters_maintenance_without_motion", corrupt_page_slot_enters_maintenance_without_motion}};
+      {"corrupt_page_slot_enters_maintenance_without_motion", corrupt_page_slot_enters_maintenance_without_motion},
+      {"failed_startup_save_does_not_claim_an_unused_saved_screen", failed_startup_save_does_not_claim_an_unused_saved_screen}};
   size_t failed = 0;
   for (const auto& test : tests) {
     try { test.second(); std::cout << "PASS " << test.first << '\n'; }

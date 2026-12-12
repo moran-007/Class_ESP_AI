@@ -22,6 +22,7 @@ class BoardDisplay {
   BoardDisplay& operator=(const BoardDisplay&) = delete;
 
   bool begin(const DisplaySpec& spec);
+  bool rotation(int value);
   bool fill(uint16_t color);
   bool text(int x, int y, const std::string& value, uint16_t color);
   bool rect(int x, int y, int width, int height, uint16_t color, bool filled);

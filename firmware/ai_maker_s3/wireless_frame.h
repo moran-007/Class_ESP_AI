@@ -15,7 +15,7 @@ constexpr size_t kWirelessDatagramBytes = kWirelessHeaderBytes + kWirelessPayloa
 constexpr size_t kWirelessLanDatagramBytes = kWirelessHeaderBytes + kWirelessLanPayloadBytes + kWirelessTagBytes;
 constexpr size_t kWirelessFragments = (kWirelessMaxBytes + kWirelessPayloadBytes - 1) / kWirelessPayloadBytes;
 constexpr uint32_t kWirelessAssemblyMs = 750;
-enum class WirelessFrameType : uint8_t { Request = 1, Response = 2, Hello = 3, HelloAck = 4, Probe = 5, ProbeAck = 6 };
+enum class WirelessFrameType : uint8_t { Request = 1, Response = 2, Hello = 3, HelloAck = 4, Probe = 5, ProbeAck = 6, Event = 7 };
 using WirelessDatagram = std::vector<uint8_t>;
 struct WirelessFrame {
   WirelessFrameType type = WirelessFrameType::Request;

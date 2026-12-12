@@ -70,7 +70,7 @@ class GuideTests(unittest.TestCase):
                 if filename=='05_adc.py':self.assertEqual({x['args']['pin'] for x in requests if x['op']=='adc.read'},{2})
                 if filename=='06_pwm.py':self.assertEqual({x['args']['pin'] for x in requests if x['op']=='pwm.write'},{17})
                 if filename=='07_servo.py':
-                    item=next(x['args']['config']['servos'][0] for x in requests if x['op']=='config.apply')
+                    item=next(x['args'] for x in requests if x['op']=='servo.configure')
                     self.assertEqual(item['pin'],21)
 
     def test_inline_lessons_run_without_the_optional_settings_file(self):
@@ -104,7 +104,7 @@ class GuideTests(unittest.TestCase):
                     self.assertEqual(wire.requests[-1]['op'], 'session.close')
                 if filename=='03_led.py':self.assertEqual({x['args']['pin'] for x in wire.requests if x['op']=='gpio.write'},{12})
                 if filename=='08_screen.py':
-                    mapping=next(x['args']['config']['display'] for x in wire.requests if x['op']=='config.apply')
+                    mapping=next(x['args'] for x in wire.requests if x['op']=='display.configure')
                     self.assertEqual([mapping[k] for k in ('sck','mosi','cs','dc','rst','backlight')],[4,5,15,7,6,16])
 
 

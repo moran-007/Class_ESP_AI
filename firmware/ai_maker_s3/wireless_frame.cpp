@@ -25,11 +25,12 @@ bool validShape(const WirelessFrame& f) {
   const bool presence = f.type == WirelessFrameType::Probe || f.type == WirelessFrameType::ProbeAck;
   const bool control = presence || f.type == WirelessFrameType::Hello || f.type == WirelessFrameType::HelloAck;
   const bool unbound = f.type == WirelessFrameType::Hello || f.type == WirelessFrameType::Probe;
-  if (f.type != WirelessFrameType::Request && f.type != WirelessFrameType::Response && !control) return false;
+  const bool event = f.type == WirelessFrameType::Event;
+  if (f.type != WirelessFrameType::Request && f.type != WirelessFrameType::Response && !control && !event) return false;
   if (!f.nonce || !f.sequence || f.total > kWirelessMaxBytes ||
       (control ? f.total != 0 : f.total == 0) ||
       (unbound ? f.target_nonce != 0 : f.target_nonce == 0) ||
-      (presence && f.crc != 0)) return false;
+      (presence && f.crc != 0) || (event && f.total > 512)) return false;
   const size_t count = std::max<size_t>(1, (f.total + f.payload_bytes - 1) / f.payload_bytes);
   if (f.count != count || f.index >= f.count) return false;
   const size_t offset = static_cast<size_t>(f.index) * f.payload_bytes;

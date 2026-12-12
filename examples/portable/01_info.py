@@ -1,7 +1,15 @@
-"""安装SDK后可在任意目录运行；只查设备信息，不启动外设。"""
+"""只读查询设备与引脚信息，不接管或停止正在运行的固化程序。"""
 from ai_robot import Robot
 
-with Robot(port="COM5") as robot:
-    print(robot.get_info())
-    for pin in robot.list_pins():
-        print(pin)
+PORT = "COM5"
+
+
+def main(port=PORT):
+    with Robot(port=port, read_only=True) as robot:
+        print(robot.get_info())
+        for pin in robot.list_pins():
+            print(pin)
+
+
+if __name__ == "__main__":
+    main()

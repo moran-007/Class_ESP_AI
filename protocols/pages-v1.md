@@ -1,6 +1,6 @@
 # 页面模板 V0.4 实现合同（USB协议仍为v1）
 
-固件/SDK0.4.0。本地电脑网页编辑和USB上传，不包含AI服务器。保留现有分区，页面包保存于独立教学NVS状态中；保存失败保留旧状态，不格式化。保留用户所有接线配置和已有课程脚本。
+页面接口始于固件/SDK0.4.0；当前统一固件0.12.0-dev.2 / SDK0.13.0.dev3另声明session_pin_claims。本地电脑网页编辑和USB上传，不包含AI服务器。保留现有分区，页面包保存于独立教学NVS状态中；保存失败保留旧状态，不格式化。保留用户所有接线配置和已有课程脚本。
 
 ## 页面包
 
@@ -35,9 +35,9 @@ device.info新增capabilities.pages/page_images/page_startup=true；limits.page_
 - pages.upload.chunk {upload_id,offset,data}：data严格base64、解码1..768，offset必须等于已收到长度，不越过声明长度；返回next_offset。不能自动重试动作，SDK逐段等待匹配回执。
 - pages.upload.commit {upload_id}：长度/CRC32/模型全部校验后保存完整状态；成功才替换页面包；禁用自动启动并将default_page设为第一页。返回pages.info相同字段。失败旧页面及启动策略不变，暂存可用abort丢弃。
 - pages.upload.abort {upload_id}：取消当前会话暂存，幂等匹配token后返回aborted。
-- pages.show {id}：不在维护模式，要求已配置屏幕且尺寸一致，按需beginDisplay，绘制页面；返回state=commanded,physical_verified=false,id。切页清空运行时文字覆盖。
+- pages.show {id}：不在维护模式，要求页面及匹配屏幕尺寸有效；当前会话未声明屏幕时，可按持久定义检查冲突并按需认领，再beginDisplay绘制。非法ID/尺寸在认领前拒绝，GPIO冲突返回RESOURCE_CONFLICT，不抢占原输出。返回state=commanded,physical_verified=false,id。切页清空运行时文字覆盖。
 - pages.text {id,text}：修改当前显示页面中指定text控件并重绘，不写NVS；正常退出时覆盖清除。
-- pages.startup {enabled:bool,id:字符串可选}：保存自动启动策略，enabled=true时要求有效保存包、display配置、尺寸匹配，id缺省第一页或已选默认页；enabled=false可不传id。正常模式可用，保存本身不初始化屏幕。
+- pages.startup {enabled:bool,id:字符串可选}：保存自动启动策略，enabled=true时要求有效保存包、候选display定义、尺寸匹配，id缺省第一页或已选默认页；enabled=false可不传id。0.11.0先检查页面、尺寸、修订号及引脚冲突，再原子保存明确选择的屏幕定义与启动策略，持久修订号加一；成功后才发布当前声明。参数拒绝或保存失败不引入新屏幕占用。正常模式可用，保存本身不初始化屏幕。
 - pages.clear {}：要求维护；清空页面包和启动策略，保留屏幕/舵机配置。
 
 上传、读取和clear可在维护模式；show/text/startup不允许维护。关闭会话/超时清除暂存，不发布部分页面。read、upload等均单会话所有者；只有pages.info公开。
@@ -52,7 +52,7 @@ Hardware增加loadPageSlot(int)->std::string、savePageSlot(int,const std::strin
 
 ## SDK
 
-robot.pages.info(), upload(project_or_path), download()->dict, show(id='home'), text(id,text), startup(id=None,enabled=True), clear()（SDK先进入维护，清包后仍维护）。upload支持dict、str/Path文件，紧凑UTF8序列化，先本地检查包大小、capabilities.pages后按768字节分块，CRC32用zlib；失败不自动重发，尽力abort，原始异常不被清理错误覆盖。完整模型由板端再次校验。startup和show不会自动改屏幕接线或退出维护。
+robot.pages.info(), upload(project_or_path), download()->dict, show(id='home'), text(id,text), startup(id=None,enabled=True), clear()（SDK先进入维护，清包后仍维护）。upload支持dict、str/Path文件，紧凑UTF8序列化，先本地检查包大小、capabilities.pages后按768字节分块，CRC32用zlib；失败不自动重发，尽力abort，原始异常不被清理错误覆盖。完整模型由板端再次校验。startup和show不选择新的GPIO、不自动退出维护；0.11.0显式启用startup会保存此前明确配置的屏幕定义，裸板无需启用。
 
 SDK0.4.0，新增pages.py导出validate_project(project)->dict（严格模式，与板端一致，返回深拷贝）、load_project(path)，供本地编辑器桥接复用；客户端_pages包装调用同一校验。
 

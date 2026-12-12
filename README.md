@@ -1,6 +1,16 @@
-# AI小创客本地固件与Python SDK
+# 统一分布式控制：同BIN、软件角色、双向请求与事件
 
-本分支 SDK **0.18.0+distributed** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [本分支安装与使用](docs/AI实验室分支使用说明.md)。
+本分支 SDK **0.18.0+distributed.1** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [本分支安装与使用](docs/AI实验室分支使用说明.md)。
+
+已接入主分支会话引脚规则：set只声明本次使用，configure显式保存，历史定义不提前锁GPIO。两个子分支的范围、兼容和验证见[主分支引脚规则同步](docs/主分支引脚规则同步.md)，新[48示例](examples/portable/48_session_pins.py)默认不连接设备。
+
+新增[教学全功能对标](docs/教学功能对标与测试.md)、[45只读检查](examples/portable/45_teaching_status_check.py)、[46音频手测](examples/portable/46_teaching_audio_check.py)、[47引脚手测](examples/portable/47_teaching_pin_check.py)和[简易课程规划](docs/简易课程规划.md)。音频/引脚文件默认仅说明，填实际接线后显式运行。
+
+当前分支`codex/distributed-control`：SDK **0.13.0.dev3** / 统一固件 **0.12.0-dev.2**。主从由软件设置，两端都可收发请求和主动事件，同款板使用同一应用BIN。新增运行时屏幕横竖切换，使用[44交互测试](examples/portable/44_wireless_screen_interactive.py)向从机发送文字，`/p` 竖屏、`/l` 横屏；当前ST7789 240×320安装方向已校准为0/3。[配置与测试说明](docs/分布式控制.md)。本轮COM4/5通信与屏幕测试完成，原页面/Program保留，未发布。
+
+以下保留原多设备分支的历史介绍与兼容信息。
+
+# AI小创客本地固件与Python SDK
 
 本分支为 **SDK 0.12.0.dev5 / 固件 0.11.0-dev.6** 的多设备开发版本，增加[持续互通指示灯](examples/portable/41_wireless_indicator.py)，支持两块同款 S3 的 ESP-NOW 或路由器局域网 UDP 主从实验。可用 `从机.pages.show/text` 切换已有页面、更新文字，或 `从机.display.text` 直接绘字，见[无线屏幕示例](examples/portable/40_wireless_screen.py)。当前LAN使用v2，两板须同步升级；ESP-NOW保留v1。保留 `NOW`、`ip1`～`ip16`、`配对码`、`配对` 和 `从机(编号)` 简写；编号只预留未来配置，现固件一次仍只控制一个从机。见[测试入口](tests/wireless/README.md)和[完整步骤](docs/多设备无线主从测试.md)。原教学内容保存在 `main` 提交 `3e239f3`（SDK 0.11.0 / 固件 0.10.0）；公开下载不包含本分支的新通信能力，实物结果与软件回执分别记录。
 
@@ -220,3 +230,6 @@ RGB 驱动失败时不能保证实际熄灯。`device.status.led.driver_ok=false
 学员可自由修改 `tests/quick/01`～`08`，默认回归不自动执行这组可编辑课程文件；需要检查当前示例时显式运行 `scripts/test.ps1 -IncludeExamples`。SDK、核心、新增 SG90 示例和长帧探针的独立回归仍默认执行。
 
 测试与实机结果分别记录于 [验证记录](docs/verification.md)。后续工作见 [后续任务](docs/next_steps.md)。
+
+
+当前分布式分支为SDK0.13.0.dev0/统一固件0.12.0-dev.0，在e110448多设备功能之上合并主从BIN并增加软件角色切换、双向请求、主动事件。[整合与测试入口](docs/分布式控制.md)。教学main、原多设备分支保持；本分支尚未发布。

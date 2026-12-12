@@ -18,7 +18,7 @@ class DisplayHardware final : public FakeHardware {
  public:
   bool begin_ok = true, render_ok = true, release_ok = true;
   bool display_active = false;
-  int starts = 0, stops = 0, renders = 0, brightness = -1;
+  int starts = 0, stops = 0, renders = 0, rotations = 0, brightness = -1;
   uint16_t color = 0;
   std::string words;
   std::vector<uint16_t> pixels;
@@ -40,6 +40,11 @@ class DisplayHardware final : public FakeHardware {
     ++renders; pixels.assign(values, values + width * height); return display_active && render_ok;
   }
   bool brightnessDisplay(int value) override { brightness = value; return display_active && render_ok; }
+  bool rotationDisplay(int value) override {
+    ++rotations;
+    if (!display_active || !render_ok) return false;
+    spec.rotation = value; color = 0; return true;
+  }
   bool releaseDisplay() override {
     ++stops; if (release_ok) display_active = false; return release_ok;
   }
@@ -102,6 +107,7 @@ void capability_and_configuration_reserve_runtime_pins() {
   Fixture f;
   const auto info = f.ok("device.info");
   require(info["data"]["capabilities"]["display"].as<bool>(), "display capability must be implemented");
+  require(info["data"]["capabilities"]["display_rotation"].as<bool>(), "runtime rotation capability advertised");
   require(info["data"]["capabilities"]["configurable_display_pins"].as<bool>(), "display IO must be configurable");
   require(info["data"]["limits"]["display_text_bytes"] == 192, "text byte limit advertised");
   require(f.hardware.starts == 0, "boot must not initialize a screen");
@@ -174,6 +180,75 @@ void display_geometry_and_driver_selection() {
   }
 }
 
+void runtime_rotation_has_live_geometry_without_saving() {
+  Fixture f; f.setup(display("st7735s_128x160", 1)); f.start();
+  const auto stored = f.hardware.state;
+  const auto revision = f.ok("config.get")["data"]["revision"].as<unsigned>();
+  const auto turned = f.ok("display.rotation", R"({"rotation":0})");
+  require(turned["data"]["rotation"] == 0 && turned["data"]["width"] == 128 &&
+          turned["data"]["height"] == 160 && turned["data"]["cleared"] == true,
+          "runtime rotation returns the actual portrait canvas and cleared state");
+  require(turned["data"]["state"] == "commanded" && turned["data"]["physical_verified"] == false,
+          "rotation command cannot claim optical verification");
+  const auto status = f.ok("device.status");
+  require(status["data"]["display"]["rotation"] == 0 && status["data"]["display"]["configured_rotation"] == 1 &&
+          status["data"]["display"]["width"] == 128 && status["data"]["display"]["height"] == 160,
+          "runtime and saved direction are distinct in status");
+  require(f.hardware.state == stored && f.ok("config.get")["data"]["revision"] == revision &&
+          f.ok("config.get")["data"]["config"]["display"]["rotation"] == 1,
+          "rotating cannot write or change saved mapping");
+  f.ok("display.text", R"({"x":127,"y":159,"text":"ok","color":65535})");
+  f.error("display.text", R"({"x":128,"y":0,"text":"outside","color":65535})", "INVALID_ARGUMENT");
+  f.error("display.rect", R"({"x":127,"y":0,"width":2,"height":1,"color":65535,"filled":true})", "INVALID_ARGUMENT");
+  f.error("display.line", R"({"x0":0,"y0":0,"x1":128,"y1":0,"color":65535})", "INVALID_ARGUMENT");
+  f.error("display.bitmap", R"({"x":127,"y":0,"width":2,"height":1,"data":"AAAAAA=="})", "INVALID_ARGUMENT");
+  f.ok("display.rotation", R"({"rotation":1})");
+  f.ok("display.text", R"({"x":159,"y":127,"text":"ok","color":65535})");
+  f.error("display.text", R"({"x":0,"y":128,"text":"outside","color":65535})", "INVALID_ARGUMENT");
+  require(f.hardware.starts == 1 && f.hardware.rotations == 2 && f.hardware.color == 65535,
+          "runtime rotation does not cold-initialize the display");
+  f.ok("display.rotation", R"({"rotation":2})");
+  f.ok("display.begin");
+  require(f.ok("device.status")["data"]["display"]["rotation"] == 1 && f.hardware.spec.rotation == 1,
+          "explicit begin restores saved orientation");
+}
+
+void rotation_validates_ownership_types_and_failure_before_commit() {
+  Fixture f;
+  f.error("display.rotation", R"({"rotation":0})", "SESSION_REQUIRED");
+  f.open(); f.error("display.rotation", R"({"rotation":0})", "DEVICE_NOT_FOUND");
+  f.ok("maintenance.enter"); f.ok("config.apply", f.applyArgs(config(display())));
+  f.error("display.rotation", R"({"rotation":0})", "MAINTENANCE_REQUIRED");
+  f.ok("maintenance.exit");
+  f.error("display.rotation", R"({"rotation":0})", "INVALID_ARGUMENT");
+  f.ok("display.begin");
+  for (const auto* args : {"{}", R"({"rotation":-1})", R"({"rotation":4})", R"({"rotation":true})",
+                          R"({"rotation":1.0})", R"({"rotation":"1"})", R"({"rotation":0,"extra":1})"})
+    f.error("display.rotation", args, "INVALID_ARGUMENT");
+  require(f.hardware.rotations == 0, "invalid directions do not reach driver");
+  const auto foreign = f.call("display.rotation", R"({"rotation":0})", "other-owner");
+  require(foreign["code"] == "SESSION_REQUIRED", "rotation obeys control lease");
+  for (int rotation = 0; rotation < 4; ++rotation) {
+    const auto turned = f.ok("display.rotation", "{\"rotation\":" + std::to_string(rotation) + "}");
+    require(turned["data"]["width"] == (rotation % 2 ? 320 : 240) &&
+            turned["data"]["height"] == (rotation % 2 ? 240 : 320), "all four directions have live dimensions");
+  }
+  f.hardware.render_ok = false;
+  f.error("display.rotation", R"({"rotation":0})", "HARDWARE_ERROR");
+  auto status = f.ok("device.status");
+  require(status["data"]["display"]["rotation"] == 3 && !status["data"]["display"]["driver_ok"].as<bool>(),
+          "failed command does not commit requested rotation or claim working driver");
+  const auto calls = f.hardware.rotations;
+  f.error("display.rotation", R"({"rotation":0})", "HARDWARE_ERROR");
+  require(f.hardware.rotations == calls, "driver failure requires release and begin");
+  f.hardware.release_ok = false;
+  f.error("display.release", "{}", "HARDWARE_ERROR");
+  require(f.ok("device.status")["data"]["display"]["rotation"] == 3, "failed cleanup retains effective direction");
+  f.hardware.release_ok = true; f.hardware.render_ok = true;
+  f.ok("display.release");
+  require(f.ok("device.status")["data"]["display"]["rotation"] == 1, "successful cleanup restores saved direction");
+}
+
 void screen_drawing_is_explicit_and_reports_commanded_only() {
   Fixture f;
   f.error("display.begin", "{}", "SESSION_REQUIRED"); f.setup();
@@ -243,11 +318,14 @@ void backlight_has_explicit_support_and_budget() {
 void release_paths_keep_configuration_and_close_ownership() {
   for (const std::string action : {"display.release", "outputs.stop", "session.close", "maintenance.enter", "timeout"}) {
     Fixture f; f.setup(); f.start();
+    f.ok("display.rotation", R"({"rotation":0})");
     const auto original = json(f.ok("config.get")["data"]["config"]);
     if (action == "timeout") { f.now += ai_maker::kLeaseMs; f.core.tick(f.now); }
     else f.ok(action);
     const auto status = f.ok("device.status");
     require(!f.hardware.display_active && !status["data"]["display"]["active"].as<bool>(), "release display on " + action);
+    require(status["data"]["display"]["rotation"] == 1 && status["data"]["display"]["configured_rotation"] == 1,
+            "cleanup restores saved orientation on " + action);
     require(json(f.ok("config.get")["data"]["config"]) == original, "release retains mapping");
     if (action == "timeout" || action == "session.close") require(!status["data"]["session_active"].as<bool>(), "close ownership");
     if (action == "display.release") { f.ok("display.release"); f.ok("display.begin"); }
@@ -315,6 +393,8 @@ void bitmap_streams_exact_bounded_big_endian_pixels() {
 
 int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests = {
+      {"runtime_rotation_has_live_geometry_without_saving", runtime_rotation_has_live_geometry_without_saving},
+      {"rotation_validates_ownership_types_and_failure_before_commit", rotation_validates_ownership_types_and_failure_before_commit},
       {"capability_and_configuration_reserve_runtime_pins", capability_and_configuration_reserve_runtime_pins},
       {"display_configuration_survives_restart_without_motion", display_configuration_survives_restart_without_motion},
       {"strict_display_configuration_is_transactional", strict_display_configuration_is_transactional},

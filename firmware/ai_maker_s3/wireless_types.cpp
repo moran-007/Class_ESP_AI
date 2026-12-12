@@ -4,6 +4,10 @@
 namespace ai_maker {
 namespace {
 bool integer(JsonVariantConst value) { return value.is<int>() && !value.is<bool>(); }
+bool contains(JsonObjectConst object, const char* key) {
+  for (JsonPairConst item : object) if (item.key() == key) return true;
+  return false;
+}
 bool plainText(JsonVariantConst value, size_t maximum) {
   if (!value.is<const char*>()) return false;
   const auto text = value.as<JsonString>();
@@ -45,17 +49,28 @@ bool unicastIp(const std::string& text) {
 
 bool parseWirelessProfile(JsonObjectConst object, WirelessProfile& profile, std::string& error) {
   const auto reject = [&]() {
-    error = "Expected mode espnow/lan, one unicast MAC/IPv4 peer, 32 hex key, channel 1..13 and port 1024..65535";
+    error = "Expected role off/master/slave, mode off/espnow/lan, one unicast MAC/IPv4 peer, 32 hex key, channel 1..13 and port 1024..65535";
     return false;
   };
   if (object.isNull()) return reject();
   for (JsonPairConst item : object) {
-    if (item.key() != "mode" && item.key() != "peer" && item.key() != "key" && item.key() != "channel" && item.key() != "port") return reject();
+    if (item.key() != "role" && item.key() != "mode" && item.key() != "peer" && item.key() != "key" && item.key() != "channel" && item.key() != "port") return reject();
     if ((item.key() == "channel" || item.key() == "port") && !integer(item.value())) return reject();
   }
-  if (!plainText(object["mode"], 8) || !plainText(object["peer"], 17) || !plainText(object["key"], 32)) return reject();
+  if (!plainText(object["mode"], 8)) return reject();
   WirelessProfile next;
   next.mode = object["mode"].as<std::string>();
+  if (contains(object, "role")) {
+    if (!plainText(object["role"], 6)) return reject();
+    next.role = object["role"].as<std::string>();
+    if (next.role != "off" && next.role != "master" && next.role != "slave") return reject();
+    next.role_configured = true;
+  }
+  if (next.mode == "off" && !contains(object, "peer") && !contains(object, "key")) {
+    if (contains(object, "channel") || contains(object, "port")) return reject();
+    profile = next; error.clear(); return true;
+  }
+  if (!plainText(object["peer"], 17) || !plainText(object["key"], 32)) return reject();
   next.peer = object["peer"].as<std::string>();
   next.key = object["key"].as<std::string>();
   if (next.key.size() != 32) return reject();
@@ -78,6 +93,8 @@ bool parseWirelessProfile(JsonObjectConst object, WirelessProfile& profile, std:
     for (char& c : next.peer) if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
   } else if (next.mode == "lan") {
     if (!unicastIp(next.peer)) return reject();
+  } else if (next.mode == "off") {
+    if (!unicastMac(next.peer) && !unicastIp(next.peer)) return reject();
   } else return reject();
   profile = next;
   error.clear();
@@ -87,7 +104,7 @@ bool parseWirelessProfile(JsonObjectConst object, WirelessProfile& profile, std:
 bool wirelessAllowedOperation(const std::string& op) {
   for (const auto* allowed : {"device.info", "device.status", "pins.list", "session.open", "session.heartbeat",
        "session.close", "outputs.stop", "led.set", "led.off", "gpio.setup", "gpio.read", "gpio.write", "gpio.release", "adc.read", "pwm.write",
-       "pages.info", "pages.show", "pages.text", "display.begin", "display.fill", "display.text", "display.brightness", "display.release"})
+       "pages.info", "pages.show", "pages.text", "display.begin", "display.fill", "display.text", "display.brightness", "display.rotation", "display.release"})
     if (op == allowed) return true;
   return false;
 }

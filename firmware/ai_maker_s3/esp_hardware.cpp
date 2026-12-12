@@ -26,11 +26,12 @@ void EspHardware::begin() {
 }
 
 bool EspHardware::wirelessAvailable() const {
-#if defined(AI_MAKER_WIRELESS_ROLE) && AI_MAKER_WIRELESS_ROLE != 0
   return true;
-#else
-  return false;
-#endif
+}
+
+std::string EspHardware::loadWirelessProfile() {
+  if (!storage_ready_) return "storage unavailable";
+  return preferences_.getString("wireless", "").c_str();
 }
 
 bool EspHardware::saveWirelessProfile(const std::string& profile) {

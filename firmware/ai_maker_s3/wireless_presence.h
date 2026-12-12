@@ -8,6 +8,18 @@ constexpr uint32_t kWirelessProbeReplyMs = 600;
 constexpr uint32_t kWirelessPeerTimeoutMs = 4000;
 constexpr uint32_t kWirelessTrafficMs = 150;
 
+// Shared authenticated peer addressing fact, separate from presence clocks and
+// application replay. A handshake fences off probes allocated before it.
+class WirePeerEpoch {
+ public:
+  bool confirmHandshake(uint64_t nonce, uint32_t last_probe_sequence);
+  bool confirmProbe(uint64_t nonce, uint32_t sequence);
+  uint64_t nonce() const { return nonce_; }
+ private:
+  uint64_t nonce_ = 0;
+  uint32_t floor_ = 0;
+};
+
 // Independent authenticated challenge/response state. No application request,
 // peer epoch, reassembly or replay state belongs here. Call acceptAck only after
 // source filtering, HMAC verification and canonical control-frame decoding.

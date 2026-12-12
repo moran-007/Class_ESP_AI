@@ -10,7 +10,10 @@ def main(master_port=MASTER_PORT, slave_port=SLAVE_PORT, second_ip=SECOND_IP):
     if master_port.strip().lower() == slave_port.strip().lower():
         raise ValueError("主机与从机需要两个不同的 COM 端口")
     with Robot(port=master_port) as master, Robot(port=slave_port) as slave:
-        if master.wireless.status()["role"] != "master" or slave.wireless.status()["role"] != "slave":
+        master_unified = master.get_info()["capabilities"].get("wireless_runtime_role") is True
+        slave_unified = slave.get_info()["capabilities"].get("wireless_runtime_role") is True
+        if ((not master_unified and master.wireless.status()["role"] != "master")
+                or (not slave_unified and slave.wireless.status()["role"] != "slave")):
             raise ValueError("请确认两个 COM 对应 master 和 slave 固件")
         master_ip, slave_ip = master.ip(), slave.ip()
         if not master_ip or not slave_ip:
@@ -22,8 +25,8 @@ def main(master_port=MASTER_PORT, slave_port=SLAVE_PORT, second_ip=SECOND_IP):
             master.ip2(second_ip)  # ip3(...) 到 ip16(...) 同理。
         slave.配对码(master.配对码())
         try:
-            print("主机：", master.配对(1))
-            print("从机：", slave.配对(1))
+            print("主机：", master.配对(1, **({"role": "master"} if master_unified else {})))
+            print("从机：", slave.配对(1, **({"role": "slave"} if slave_unified else {})))
         except Exception:
             print("配对未完成，可能仅一板保存；处理错误后重新运行本文件。")
             raise

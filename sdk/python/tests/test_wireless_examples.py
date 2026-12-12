@@ -46,6 +46,22 @@ def board(*, role="master", mode="off", mac="02:00:00:00:00:01",
     return WirelessWire(snapshot=status(role=role, mode=mode, mac=mac, ip=ip), outer_mutate=mutate)
 
 
+def screen_board(*, screen_size=(160, 128), page_size=(160, 128), mode="lan"):
+    from test_wireless_screen import ScreenWire
+    def remote(request, reply):
+        if request["op"] == "device.status":
+            reply["data"]["display"] = dict(configured=True, width=screen_size[0], height=screen_size[1])
+        elif request["op"] == "pages.info":
+            reply["data"].update(width=page_size[0], height=page_size[1])
+        elif request["op"] == "pages.show" and screen_size != page_size:
+            return response(request, code="CONFIG_INVALID", message="Runtime screen size must match page canvas")
+        return reply
+    wire = ScreenWire(mode=mode, remote_mutate=remote)
+    if mode == "lan":
+        wire.snapshot["peer"] = "192.168.3.247"
+    return wire
+
+
 class WirelessExampleTests(unittest.TestCase):
     def run_example(self, number, wires, **arguments):
         module = example(number)
@@ -186,9 +202,7 @@ class WirelessExampleTests(unittest.TestCase):
                 self.assertFalse(master.maintenance or slave.maintenance)
 
     def test_screen_example_switches_saved_pages_and_sends_text_without_persistent_writes(self):
-        from test_wireless_screen import ScreenWire
-        wire = ScreenWire()
-        wire.snapshot["peer"] = "192.168.3.247"
+        wire = screen_board()
         _, text = self.run_example(40, [wire], pages=("home", "detail"), pause=0, hold=0)
         screen = [r for r in wire.remote.requests if r["op"].startswith(("pages.", "display."))]
         self.assertEqual([r["op"] for r in screen], ["pages.info", "pages.show", "pages.text",
@@ -203,14 +217,42 @@ class WirelessExampleTests(unittest.TestCase):
         self.assertTrue(wire.closed)
 
     def test_screen_example_missing_page_never_sends_show_or_text(self):
-        from test_wireless_screen import ScreenWire
-        wire = ScreenWire()
-        wire.snapshot["peer"] = "192.168.3.247"
+        wire = screen_board()
         with self.assertRaisesRegex(ValueError, "PAGE_IDS"):
             self.run_example(40, [wire], pages=("missing",), pause=0, hold=0)
         self.assertFalse(any(r["op"] in ("pages.show", "pages.text", "display.text")
                              for r in wire.remote.requests))
         self.assertTrue(wire.closed)
+
+    def test_screen_example_skips_incompatible_saved_canvas_but_draws_direct_text(self):
+        wire = screen_board(screen_size=(320, 240), page_size=(160, 128))
+        _, text = self.run_example(40, [wire], pages=("home", "detail"), pause=0, hold=0)
+        screen = [r for r in wire.remote.requests if r["op"].startswith(("pages.", "display."))]
+        self.assertEqual([r["op"] for r in screen],
+                         ["pages.info", "display.begin", "display.fill", "display.text"])
+        self.assertEqual(screen[-1]["args"]["text"], "主机发来的文字")
+        self.assertIn("跳过", text)
+        self.assertFalse(any(r["op"] in ("config.apply", "pages.upload.begin", "pages.clear")
+                             for r in wire.remote.requests))
+        self.assertTrue(wire.closed)
+
+    def test_screen_example_default_reuses_saved_espnow_peer_without_an_ip_preset(self):
+        wire = screen_board(mode="espnow")
+        self.run_example(40, [wire], pages=("home", "detail"), pause=0, hold=0)
+        self.assertEqual(sum(r["op"] == "display.text" for r in wire.remote.requests), 1)
+        self.assertFalse(any(r["op"] == "wireless.configure" for r in wire.requests))
+        self.assertTrue(wire.closed)
+
+    def test_screen_example_explicit_ip_still_checks_the_selected_peer(self):
+        wire = screen_board()
+        self.run_example(40, [wire], slave_ip="192.168.3.247",
+                         pages=("home", "detail"), pause=0, hold=0)
+        self.assertEqual(sum(r["op"] == "display.text" for r in wire.remote.requests), 1)
+        wrong = screen_board()
+        with self.assertRaises(UnsupportedCapability):
+            self.run_example(40, [wrong], slave_ip="192.168.3.248", pause=0, hold=0)
+        self.assertFalse(wrong.remote.requests)
+        self.assertTrue(wire.closed and wrong.closed)
 
 
 if __name__ == "__main__":

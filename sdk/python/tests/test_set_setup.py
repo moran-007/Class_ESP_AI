@@ -80,7 +80,7 @@ class SetSetupNativeTests(unittest.TestCase):
             robot.display.set(SCL=4,SDA=5,CS=15,DC=7,RES=6,BLK=16,panel='st7735s_128x160')
             robot.servo.set(14)
             robot.servo.set(13,name='second')
-            self.assertTrue(robot.get_status()['maintenance'])
+            self.assertFalse(robot.get_status()['maintenance'])
             robot.start()
             status=robot.get_status()
             self.assertTrue(status['display']['active'])

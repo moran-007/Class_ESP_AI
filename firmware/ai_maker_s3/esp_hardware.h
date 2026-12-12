@@ -4,6 +4,7 @@
 #include "board_display.h"
 #include "board_audio.h"
 #include "board_clock.h"
+#include "board_sd.h"
 #include "board_wireless.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -30,6 +31,7 @@ class EspHardware final : public Hardware {
   bool writeServo(int pin, int pulse_us) override;
   bool writeLed(int red, int green, int blue) override;
   bool beginDisplay(const DisplaySpec& spec) override { return display_.begin(spec); }
+  bool rotationDisplay(int value) override { return display_.rotation(value); }
   bool fillDisplay(uint16_t color) override { return display_.fill(color); }
   bool textDisplay(int x, int y, const std::string& value, uint16_t color) override { return display_.text(x, y, value, color); }
   bool rectDisplay(int x, int y, int w, int h, uint16_t color, bool filled) override { return display_.rect(x, y, w, h, color, filled); }
@@ -45,6 +47,20 @@ class EspHardware final : public Hardware {
   bool finishAudioPlayback() override { return audio_.finishPlayback(); }
   bool stopAudioIO() override { return audio_.stopIO(); }
   bool releaseAudio() override { return audio_.release(); }
+  bool sdAvailable() const override { return true; }
+  uint32_t monotonicMs() const override { return millis(); }
+  SdSnapshot probeSd(const SdSpec& spec) override { return sd_.probe(spec); }
+  bool releaseSd() override { return sd_.release(); }
+  bool sdFilesAvailable() const override { return true; }
+  bool sdFilesystemMounted() const override { return sd_.filesystemMounted(); }
+  SdSnapshot mountSd(const SdSpec& spec) override { return sd_.mount(spec); }
+  SdFileResult sdCreateDirectory(const std::string& name) override { return sd_.createDirectory(name); }
+  SdFileResult sdUploadBegin(const std::string& path, uint32_t size, uint32_t crc) override { return sd_.uploadBegin(path, size, crc); }
+  SdFileResult sdUploadChunk(uint32_t offset, const std::string& data) override { return sd_.uploadChunk(offset, data); }
+  SdFileResult sdUploadCommit() override { return sd_.uploadCommit(); }
+  SdFileResult sdUploadAbort() override { return sd_.uploadAbort(); }
+  SdFileResult sdReadFile(const std::string& path, uint32_t offset, uint32_t bytes) override { return sd_.readFile(path, offset, bytes); }
+  SdFileResult sdListFiles(const std::string& path, uint32_t offset, uint32_t limit) override { return sd_.listFiles(path, offset, limit); }
   bool wifiAvailable() const override { return !wireless_.usesEspNow(); }
   bool loadWifi(std::string& profile) override;
   bool saveWifi(const std::string& profile) override;
@@ -53,7 +69,13 @@ class EspHardware final : public Hardware {
   std::string wifiIp(const std::string& ssid) override;
   bool wirelessAvailable() const override;
   std::string wirelessStatus() const override { return wireless_.status(); }
+  std::string loadWirelessProfile() override;
   bool saveWirelessProfile(const std::string& profile) override;
+  bool applyWirelessProfile(const std::string& stored, std::string& error) override { return wireless_.apply(stored, error); }
+  bool wirelessPublishEvent(const std::string& name, const std::string& data, uint32_t& sequence, std::string& error) override {
+    return wireless_.publishEvent(name, data, sequence, error);
+  }
+  std::string wirelessReadEvents(int limit) override { return wireless_.readEvents(limit); }
   std::string loadWirelessIndicator() override;
   bool saveWirelessIndicator(const std::string& settings) override;
   bool wirelessExchange(const std::string& request, std::string& response, std::string& error) override {
@@ -85,6 +107,7 @@ class EspHardware final : public Hardware {
   BoardDisplay display_;
   BoardAudio audio_;
   BoardClock clock_;
+  BoardSd sd_;
   BoardWireless wireless_;
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
   bool attach(int pin, bool servo);

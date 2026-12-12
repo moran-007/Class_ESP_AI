@@ -95,7 +95,7 @@ class WirelessScreenTests(unittest.TestCase):
             self.assertIsNot(node.display, node._robot.display)
             self.assertIsNot(node.pages, node._robot.pages)
             self.assertEqual({n for n in dir(node.display) if not n.startswith("_")},
-                             {"begin", "fill", "clear", "text", "brightness", "release"})
+                             {"begin", "fill", "clear", "text", "brightness", "release", "rotation"})
             self.assertEqual({n for n in dir(node.pages) if not n.startswith("_")},
                              {"info", "show", "text", "set_text"})
             for target, names in ((node.display, ("set", "configure", "unconfigure", "image", "bitmap", "rect", "line")),

@@ -1,6 +1,30 @@
-# AI 小创客本地 Python SDK
+# AI小创客分布式SDK
 
-本分支 SDK **0.18.0+distributed** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+本分支 SDK **0.18.0+distributed.1** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+
+<!-- sd-integration:sdk-overview:begin -->
+本轮未发布源码增加 `sd_files=true` 对应的 `robot.sd.mount/create_test_directory/write_bytes/write_text/read_bytes/read_text/list_files/abort_upload`。文件操作限 `/ai_maker_test`，只向本次会话新建目录独占创建ASCII文件名，不覆盖、不删除、不格式化；最多1MiB/文件、768字节/上传块、长度与CRC32提交校验，失败保留部分文件且不自动重发。普通控制会话中使用，只有 `status()`为只读缓存；挂载后保留SD引脚声明，`release()`负责卸载清理。
+
+文件操作/清理首次观察到CD拔卡后锁存 `NO_CARD`，插回也不续用旧挂载，须成功 `release()`后重新 `mount()`。旧挂载不向替换卡继续事务，文件系统/主机/GPIO分阶段清理，失败保留owner，release耗时同样补偿租约。未观察到的瞬间拔插不能保证检测；异常可能留下部分文件，不自动删除或重发，不声明热插拔无损或掉电恢复能力。
+
+[31_sd_media.py](../../examples/portable/31_sd_media.py)在SD卡存BMP/TXT/WAV、读回SHA256并通过电脑中继显示图片、中文文字及音频元数据；不依赖Pillow或本机素材，不启动当前PCB Codec播声，也不是脱机播放。[硬件入口](../../tests/hardware/06_sd_media.py)需 `--port COM12 --run` 才连接执行。当前SD和TFT固定接线、完整参数/返回/错误及分项验证见 [开发指南](../../docs/开发指南.md#sd-文件写入与媒体显示本次未发布扩展) 和 [PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)。引脚复用本轮仅判断，不切换模式或改GPIO；`physical_verified=False`保留。
+
+上一轮未发布扩展提供 `robot.sd.probe/status/release`，需要 `sd_probe=true`。默认按当前PCB四位SDMMC `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`、20MHz探测，读取物理容量与首扇区CRC32后释放引脚；probe不挂载文件系统、不写卡/格式化/NVS。检查 `read_ok and cleanup_ok`，无卡或读失败仍返回带error的诊断报告。`status()`可用于只读Robot，仅取缓存；probe/release要求控制会话，不自动重试。可复制程序：[30_sd_probe.py](../../examples/portable/30_sd_probe.py)；[完整参数与错误](../../docs/开发指南.md#sd-卡只读探测本次未发布扩展)、[当前PCB接线](../../docs/SD卡测试与接线.md)。probe-only固件的 `sd_files=false`，须升级本轮源码固件才获得文件API；旧PCB示例接线不作为本次测试基线，实物结果须独立验证。
+<!-- sd-integration:sdk-overview:end -->
+
+当前SDK0.13.0.dev3配套统一固件0.12.0-dev.2新增session_pin_claims；set为本次声明，configure才保存，录制使用session_config。旧固件仍走原fallback。详见[两分支同步说明](../../docs/主分支引脚规则同步.md)。下方dev2串口修复及dev1旋转保留原历史含义。
+
+SDK0.13.0.dev2修复串口零长度读取误消费首字节，固件仍0.12.0-dev.1。教学完整接口保持，见[功能对标](../../docs/教学功能对标与测试.md)及[课程规划](../../docs/简易课程规划.md)。
+
+当前分支`codex/distributed-control`：SDK **0.13.0.dev3** / 统一固件 **0.12.0-dev.2**。主从由软件设置，两端都可收发请求和主动事件，同款板使用同一应用BIN。[配置与测试说明](../../docs/分布式控制.md)。保留外设配置，尚未发布。
+
+新增 `robot.display.rotation(value)` / `node.display.rotation(value)`，先begin，value为0～3整数（非bool），本地需 `display_rotation`，远端需双方均具备该能力与原无线屏幕能力。只改运行方向并清黑屏，不写NVS或接线/保存页面/Program；状态区分有效rotation和configured_rotation，release/begin/会话结束后恢复保存方向。成功回执仍为commanded、physical_verified=False，旋转后需重画，尺寸不符的保存页明确拒绝。[44交互示例](../../examples/portable/44_wireless_screen_interactive.py)的 `/p`、`/l` 使用顶部可改常量0/3，另支持 `/r0`～`/r3`、`/r`和可选 `--rotation`，默认保留旧文字路径。
+
+ST7789 240×320的0/2为240×320、1/3为320×240；ST7735S仍支持0/2 128×160、1/3 160×128。当前COM4由用户说明为ST7789 240×320 7针，非自动识别；本地已另行保存面板/invert=True/方向3，保留引脚及亮度60，revision29。用户确认竖0正常、横1倒置、横3朝向正确；旧160×128页和Program字节/策略未改、不缩放，Program自带旧映射未改，本轮只实时Python控制。校准保存与rotation仅运行态的合同分开，人工确认不改physical_verified=False；参数、错误与分层验证见[完整方向说明](../../docs/开发指南.md#display-runtime-rotation)和[验证记录](../../docs/verification.md)。
+
+以下保留原多设备分支的历史介绍与兼容信息。
+
+# AI 小创客本地 Python SDK
 
 本分支 SDK 为 **0.12.0.dev5**，新增持续互通指示配置configure_indicator（两板需dev.5，自选颜色需dev.6，默认off），并保留从机受限运行态 `display` 和 `pages`：切换现存页面、更新文字控件和直接绘字，不更改保存接线或页面文件；主从两板需 `wireless_display=true`（屏幕能力最低 **0.11.0-dev.2**，LAN v2双方最低 **0.11.0-dev.3**，推荐 **0.11.0-dev.4** 修复首次屏幕初始化超时）。见[无线屏幕示例](../../examples/portable/40_wireless_screen.py)。保留 `NOW("MAC")`、本板 `ip()`、`ip1("IPv4")`～`ip16("IPv4")`、`配对码()`、`配对(编号)`、`从机(编号)` 和 `robot.wireless` 原接口。16组地址仅为电脑端预设，当前固件一次只有一个活动peer，未实现一对多收发。见[测试入口](../../tests/wireless/README.md)与[双板测试说明](../../docs/多设备无线主从测试.md)。从工程根目录运行 `python -m pip install -e "./sdk/python[drawing]"` 安装开发源码；本分支尚未发布，软件回执与实物观察分别记录。
 
@@ -423,3 +447,6 @@ python -m unittest discover -s .\sdk\python\tests -v
 ```
 
 新组件没有可运行的旧 SDK 基线，因此未把包不存在的导入错误当作有效 Red 证据；替代证明为协议行为测试、同一 C++ 核心跨进程联调及 ESP32 目标编译。RGB 增量先以缺失接口的失败测试建立 Red，再实现并复测。供电、实际颜色、GPIO 电平、ADC 精度、PWM 波形和舵机行程需要各自的实机证据，以主工程记录为准。本目录的自动化测试不打开真实串口或烧录设备。tests/quick内的简易脚本点击运行就会建立会话并执行对应操作；上传页面、启用开机页须按文件说明分别进行。
+
+
+分布式分支SDK0.13.0.dev0配合统一固件0.12.0-dev.0：新增运行时set_role/apply、双向request和主动emit/events，同款板同BIN。[接口与42/43例程](../../docs/分布式控制.md)。原LED、屏幕、配对接口保持，不运行自动展示。

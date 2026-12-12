@@ -35,7 +35,10 @@ def main(master_port=MASTER_PORT, slave_port=SLAVE_PORT, mode=MODE,
 
     with Robot(port=master_port.strip()) as master, Robot(port=slave_port.strip()) as slave:
         master_state, slave_state = master.wireless.status(), slave.wireless.status()
-        if master_state["role"] != "master" or slave_state["role"] != "slave":
+        master_unified = master.get_info()["capabilities"].get("wireless_runtime_role") is True
+        slave_unified = slave.get_info()["capabilities"].get("wireless_runtime_role") is True
+        if ((not master_unified and master_state["role"] != "master")
+                or (not slave_unified and slave_state["role"] != "slave")):
             raise RuntimeError("端口角色不符：MASTER_PORT 必须连接 master，SLAVE_PORT 必须连接 slave")
         if mode == "espnow":
             master_address, slave_address = master_state["mac"], slave_state["mac"]
@@ -52,9 +55,11 @@ def main(master_port=MASTER_PORT, slave_port=SLAVE_PORT, mode=MODE,
         key = secrets.token_hex(16)  # 仅在内存中给两板使用，不打印或写入文件。
         try:
             master_saved = master.wireless.configure(
-                mode=mode, peer=slave_address, key=key, channel=channel, port=port)
+                mode=mode, peer=slave_address, key=key, channel=channel, port=port,
+                **({"role": "master"} if master_unified else {}))
             slave_saved = slave.wireless.configure(
-                mode=mode, peer=master_address, key=key, channel=channel, port=port)
+                mode=mode, peer=master_address, key=key, channel=channel, port=port,
+                **({"role": "slave"} if slave_unified else {}))
         except BaseException:
             print("配对未完成：可能只有一板保存，重新运行双板配对后再手动复位。")
             raise

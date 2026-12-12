@@ -1,6 +1,6 @@
 # set接口、屏幕丝印对照与图片发送帧率
 
-适用版本：Python SDK **0.4.1**，兼容当前ESP32教学固件 **0.4.0**。本次简化接口在电脑SDK中实现，不要求重新烧录固件。更新日期：2026-11-11。
+当前适用Python SDK **0.13.0.dev3**、ESP32统一固件 **0.12.0-dev.2**，按 `session_pin_claims=true`分配本会话引脚。set/start接口最早来自SDK0.4.1，仍兼容旧固件，但旧固件会沿用持久映射预占和维护流程；本节的新自由度需升级固件。更新日期：2026-12-06。
 
 新增写法是：**创建一次连接 → 设置所有设备 → start一次 → 发送动作 → close**。可以直接写 `Robot(port="COM5")`，无需使用with；长期运行的程序建议用try/finally保证异常时也关闭连接。
 
@@ -103,9 +103,9 @@ robot.display.set(sck=None, mosi=None, cs=None, dc=None, rst=None,
 
 默认panel仍是ST7789 240×320；当前实际使用ST7735S时必须明确 `panel="st7735s_128x160"`，不会自动识别控制器型号。
 
-`set()`会保存板端屏幕配置、停止运行输出并保持维护状态，同时记住本次连接需要在start时初始化屏幕。返回值与configure相同，为新的 `revision`、`config`。
+新固件中 `set()`先检查当前冲突，只在RAM声明本会话屏幕，并记住start时初始化；保持原维护状态，不停止无关输出。成功返回 `revision`、当前执行 `config`及 `persisted=False`；持久修订号不会因临时set增加。历史屏幕接线定义不占新程序引脚，未使用屏幕时参考GPIO可作其他IO。冲突返回RESOURCE_CONFLICT且保留先前输出。
 
-旧写法 `display.configure(...)` 保留。它只保存配置，不设置本次set/start流程的“需要启动屏幕”标记；旧流程继续明确调用 `maintenance.exit()`、`display.begin()`。不要把两套生命周期规则混在一起推断。
+`display.configure(...)`保留签名，新固件同样先查当前冲突、声明屏幕，并额外保存屏幕参数，返回persisted=True；不设置set/start的启动标记，仍显式begin。它保持原维护状态。旧固件中set/configure仍先进入维护并保存配置；旧代码的maintenance.exit/begin流程继续可用。
 
 ## 4. servo.set与多个设备
 
@@ -118,7 +118,7 @@ robot.servo.set(pin, *, name="test", min_angle=30, max_angle=150,
 
 第一个参数直接写信号GPIO。默认使用课堂SG90预设30～150°、1000～2000µs；仍须按实际舵机供电和校准确认。这个预设与旧 `servo.configure()` 的默认脉宽500～2500µs不同。
 
-`set()`会保存该名称的映射并保持维护，不会移动。按同一name再次set会替换该项；不同舵机必须使用不同名称、不同GPIO。系统最多保存4个舵机，屏幕信号与舵机之间也不能重用GPIO。
+新固件 `set()`只在RAM声明该名称的映射，保持原维护状态，不移动、不停止无关输出；同名更新，不同声明使用不同名称和GPIO，当前会话最多4个舵机。历史保存定义不占脚，显式 `servo.configure()`才额外保存该名称参数。屏幕、音频和舵机的当前声明之间仍不能重用GPIO。
 
 以下程序在一个USB连接中设置一块屏幕、两只舵机和一颗外部LED。`test`使用目前已有的GPIO14映射，第二只使用GPIO13。须先确认两只舵机实际独立供电、共地，屏幕接线与代码一致；LED经限流电阻接GPIO12/GND。
 
@@ -142,9 +142,9 @@ robot.close()
 
 这些动作共用同一个robot会话，不需要为屏幕和两只舵机创建三次连接。另一个程序同时打开同一设备，可能遇到串口被占用或DEVICE_BUSY。
 
-### 为什么所有set都要放在start之前
+### set与start的顺序
 
-每次保存配置都会进入维护、停止旧运行输出。因此应先做全部display.set/servo.set，接着start，最后才setup普通GPIO、绘图和move。若先点亮LED或移动舵机，再调用另一设备set，前面的运行输出会被停止。
+推荐先完成外设set再start，便于统一初始化。新固件也可先设置GPIO再声明无冲突设备：单次set不进入维护、不清除已运行GPIO，冲突在任何清理或保存前拒绝。旧固件没有session_pin_claims，仍须先完成display/servo/audio.set、再start、最后setup普通GPIO，否则后续set会停止原输出。
 
 `robot.start()`读取当前状态，必要时退出维护；仅在本连接通过display.set明确请求、且屏幕当前未激活时调用begin。它不会自动移动舵机。返回 `{"maintenance": False, "display": ...}`，display是此次begin的结果，未重新初始化时为None。
 
@@ -169,7 +169,7 @@ finally:
     robot.close()
 ```
 
-close停止会话运行输出并保留保存映射；非维护且启用默认页面时，恢复板端默认页。它不会自动把舵机转回90°，也不切断舵机电源。程序仍运行并保持心跳时，不必反复release再配置；完成实验后关闭即可。意外断连仍由固件6秒租约回收。
+close正常清理后释放本次外设声明，保留持久参数定义；非维护且用户明确启用默认页面时，按其保存屏幕恢复显示。清理失败保留故障owner供重试。close不会自动把舵机转回90°，也不切断舵机电源。同一会话内release仍保留声明；新独立程序不受历史定义影响。意外断连由固件6秒租约回收。
 
 ## 6. fps究竟控制什么
 

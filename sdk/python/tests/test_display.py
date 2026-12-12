@@ -139,9 +139,7 @@ class DisplayNativeTests(unittest.TestCase):
         config = robot.config.get()['config']
         self.assertEqual(config['servos'][0]['pin'], 14)
         self.assertEqual(config['display']['backlight'], 16)
-        with self.assertRaises(DeviceError):
-            robot.display.begin()
-        robot.maintenance.exit()
+        self.assertFalse(robot.get_status()['maintenance'])
         result = robot.display.begin()
         self.assertEqual((result['width'], result['height']), (320, 240))
         robot.display.fill((10, 20, 30))
@@ -183,8 +181,8 @@ class DisplayNativeTests(unittest.TestCase):
                      patch.object(Robot, 'wait', return_value=None), redirect_stdout(io.StringIO()):
                     runpy.run_path(str(script), run_name='__main__')
                 operations = [r['op'] for r in sent]
-                self.assertLess(operations.index('config.apply'), operations.index('maintenance.exit'))
-                self.assertLess(operations.index('maintenance.exit'), operations.index('display.begin'))
+                self.assertLess(operations.index('display.configure'), operations.index('display.begin'))
+                self.assertNotIn('maintenance.enter', operations)
                 self.assertEqual(operations[-1], 'session.close')
                 self.assertIsNotNone(wire.process.returncode)
 

@@ -1,4 +1,4 @@
-"""A single wireless runtime node reached through the USB master's bridge.
+"""A single wireless peer reached through the local USB board's bridge.
 
 ESP-NOW and LAN use the same protocol and the same explicit control lease.
 No action, failed handshake or timed-out request is automatically replayed.
@@ -22,9 +22,38 @@ _REMOTE_OPS = frozenset({
     "session.heartbeat", "session.close", "outputs.stop", "gpio.setup",
     "gpio.read", "gpio.write", "gpio.release", "adc.read", "pwm.write", "led.set", "led.off",
     "pages.info", "pages.show", "pages.text", "display.begin", "display.fill",
-    "display.text", "display.brightness", "display.release",
+    "display.text", "display.brightness", "display.release", "display.rotation",
 })
 _MAC = re.compile(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\Z")
+_EVENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,31}\Z")
+
+
+def _event_data(value):
+    if not isinstance(value, dict):
+        raise ValueError("事件 data 必须为 JSON 对象")
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"),
+                             allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError):
+        raise ValueError("事件 data 必须为有效的 JSON 对象") from None
+    if len(encoded) > 384:
+        raise ValueError("事件 data 的紧凑 UTF8 JSON 不能超过 384 字节")
+    return value
+
+
+def _nested_reply(reply, request_id):
+    if (not isinstance(reply, dict) or reply.get("kind") != "response"
+            or type(reply.get("protocol_version")) is not int or reply["protocol_version"] != 1
+            or not isinstance(reply.get("request_id"), str) or reply["request_id"] != request_id
+            or type(reply.get("ok")) is not bool
+            or not isinstance(reply.get("code"), str) or not reply["code"]):
+        raise ProtocolError("无线节点返回了不匹配或无效的协议回执；动作结果可能未知")
+    if reply["ok"]:
+        if reply["code"] != "OK" or not isinstance(reply.get("data"), dict):
+            raise ProtocolError("无线节点成功响应必须包含 code=OK 和 data 对象")
+    elif reply["code"] == "OK" or not isinstance(reply.get("message", "设备拒绝请求"), str):
+        raise ProtocolError("无线节点错误响应必须包含错误代码和字符串 message")
+    return reply
 
 
 def _unicast_mac(value):
@@ -56,10 +85,11 @@ def _integer(value, minimum, maximum, name):
 class Wireless:
     """Configure one peer, then explicitly open its independent session.
 
-    Pairing configuration is saved for the next manual reset; indicator
-    configuration applies locally without reset. Neither reboots the board,
-    closes USB or sends a command to the peer by itself. Shortcuts keep a key
-    in RAM until one save attempt or disconnect; it is never logged.
+    Pairing configuration is saved for manual reset or explicit apply() on
+    unified firmware. Role/indicator changes apply locally without reset.
+    These never reboot the board, close USB or send a command to the peer.
+    Shortcuts keep a key in RAM until one save attempt or disconnect; it is
+    never logged.
     """
 
     def __init__(self, robot):
@@ -95,6 +125,121 @@ class Wireless:
             raise UnsupportedCapability("只读 USB 连接不能准备或保存配对")
         if self._node is not None:
             raise ValueError("请先关闭无线节点，再准备或保存配对")
+
+    def _require(self, capability):
+        self._check()
+        if self._robot._info.get("capabilities", {}).get(capability) is not True:
+            raise UnsupportedCapability(f"当前固件不支持 {capability}，请升级统一无线固件")
+
+    def _check_role(self, role):
+        if role not in ("off", "master", "slave"):
+            raise ValueError("role 必须为 off、master 或 slave")
+        self._require("wireless_runtime_role")
+
+    def _apply(self, op, args):
+        with self._lock:
+            self._check_edit()
+            self._require("wireless_runtime_role")
+            result = self._robot._request(op, args)
+            if (result.get("applied") is not True or result.get("reboot_required") is not False
+                    or result.get("role") not in ("off", "master", "slave")
+                    or (op == "wireless.role.set" and
+                        (result.get("saved") is not True or result["role"] != args["role"]))):
+                raise ProtocolError("无线应用回执无效；请查询状态确认，不会自动重发")
+            self._pending_reset = False
+            return result
+
+    def set_role(self, role: str) -> dict:
+        """Save/apply this board's off/master/slave role without rebooting.
+
+        Enter maintenance explicitly first; close any node before changing
+        role and call start() when ready. Pairing presets remain in RAM.
+        An error or timeout never clears the pairing guard or retries.
+        """
+        self._check_role(role)
+        return self._apply("wireless.role.set", {"role": role})
+
+    def apply(self) -> dict:
+        """Apply saved local radio settings in maintenance, without reset.
+
+        This uses the saved role and never consumes another RAM group's key.
+        A successful reply clears pair()'s pending-reset guard.
+        """
+        return self._apply("wireless.apply", {})
+
+    def request(self, op: str, args=None) -> dict:
+        """Send one sessionless peer request; never acquire a remote lease.
+
+        Both boards may keep local USB control leases while querying peer
+        identity/status. Session-bound operations are left for the firmware
+        to reject with SESSION_REQUIRED; use node() for ordinary control.
+        The parent's explicit timeout is preserved and nothing is retried.
+        """
+        self._require("wireless_bidirectional")
+        if self._robot._read_only:
+            raise UnsupportedCapability("只读 USB 连接不能发送无线请求")
+        if not isinstance(op, str) or op not in _REMOTE_OPS:
+            raise UnsupportedCapability("无线请求仅支持状态、会话、板载灯、常规引脚和运行态屏幕操作")
+        if args is not None and not isinstance(args, dict):
+            raise ValueError("无线请求 args 必须为 JSON 对象")
+        request_id = "w" + secrets.token_hex(16)
+        packet = dict(kind="request", protocol_version=1, request_id=request_id,
+                      session_id="", op=op, args={} if args is None else args)
+        result = self._robot._request("wireless.request", {"request": packet})
+        reply = _nested_reply(result.get("response"), request_id)
+        if not reply["ok"]:
+            raise DeviceError(reply["code"], reply.get("message", "设备拒绝请求"), request_id)
+        return reply["data"]
+
+    def emit(self, name: str, data=None) -> dict:
+        """Send a named JSON event (up to 384 UTF8 bytes), without delivery proof.
+
+        Requires this board's USB control lease. No remote lease is opened;
+        sent=True confirms the local send only, not reception or observation.
+        """
+        self._require("wireless_events")
+        if self._robot._read_only:
+            raise UnsupportedCapability("只读 USB 连接不能发送无线事件")
+        if not isinstance(name, str) or _EVENT_NAME.fullmatch(name) is None:
+            raise ValueError("事件名须以 ASCII 字母开头，仅含字母、数字、下划线、点、短横线，最长 32 字节")
+        payload = _event_data({} if data is None else data)
+        result = self._robot._request("wireless.emit", {"name": name, "data": payload})
+        if (result.get("sent") is not True or type(result.get("sequence")) is not int
+                or result["sequence"] <= 0 or result.get("delivery") != "unconfirmed"
+                or result.get("physical_verified") is not False):
+            raise ProtocolError("无线事件发送回执无效；发送不代表送达或实物确认，不会自动重发")
+        return result
+
+    def events(self, limit: int = 4) -> dict:
+        """Poll at most four queued events; also available on read-only USB.
+
+        Polling drains the firmware inbox. Link events may be mixed with
+        application events; filter by name. There are no automatic callbacks
+        or background readers. physical_verified remains False.
+        """
+        self._require("wireless_events")
+        _integer(limit, 1, 4, "limit")
+        result = self._robot._request("wireless.events", {"limit": limit})
+        items = result.get("events")
+        valid = (isinstance(items, list) and len(items) <= limit
+                 and type(result.get("dropped")) is int and result["dropped"] >= 0
+                 and result.get("physical_verified") is False)
+        if valid:
+            for item in items:
+                if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                        or _EVENT_NAME.fullmatch(item["name"]) is None
+                        or not isinstance(item.get("source"), str) or not item["source"]
+                        or type(item.get("sequence")) is not int or item["sequence"] <= 0):
+                    valid = False
+                    break
+                try:
+                    _event_data(item.get("data"))
+                except ValueError:
+                    valid = False
+                    break
+        if not valid:
+            raise ProtocolError("无线事件队列回执无效或错误声明了实物确认")
+        return result
 
     def configure_indicator(self, mode: str = "rgb", *, pin=None,
                             brightness: int = 8, connected_color=None,
@@ -230,22 +375,28 @@ class Wireless:
 
     配对码 = pairing_code
 
-    def pair(self, index: int = 1) -> dict:
+    def pair(self, index: int = 1, *, role=None) -> dict:
         """Apply exactly one complete RAM group to single-peer firmware.
 
         Complete attempts consume only that group's code even on failure.
         Addresses remain available, but this connection cannot save another
-        group or control a node until reset/reconnect. No automatic reboot.
+        group or control a node until reset/reconnect or a successful local
+        apply()/set_role() on unified firmware. Optional role requires that
+        capability; omission preserves the original request wire format.
         """
         with self._lock:
             self._check_edit()
             _integer(index, 1, 16, "预设编号")
+            if role is not None:
+                self._check_role(role)
             if self._pending_reset:
                 raise ValueError("当前固件只保存一个对端；本连接已尝试配对，请关闭连接、手动复位后重新连接")
             group = self._presets.get(index, {})
             if any(name not in group for name in ("mode", "peer", "key")):
                 raise ValueError("所选组尚不完整：请设置该组 NOW/IP 地址及同组配对码")
             options = dict(group)
+            if role is not None:
+                options["role"] = role
             del group["key"]
             self._pending_reset = True
             return self.configure(**options)
@@ -258,13 +409,18 @@ class Wireless:
             self._presets.clear()
 
     def configure(self, *, mode: str, peer: str, key: str,
-                  channel: int = 6, port: int = 8765) -> dict:
+                  channel: int = 6, port: int = 8765, role=None) -> dict:
         """Save ESP-NOW MAC or LAN IPv4 settings for the next manual reset.
 
         key is exactly 32 hexadecimal characters (16 bytes). Both ends must
-        use the same key, mode, channel and UDP port as applicable.
+        use the same key, mode, channel and UDP port as applicable. Unified
+        firmware accepts an explicit off/master/slave role; a first pairing
+        needs one, while omission preserves an explicitly saved role. Saved
+        configuration still requires reset or explicit apply() in maintenance.
         """
         self._check()
+        if role is not None:
+            self._check_role(role)
         if mode not in ("espnow", "lan"):
             raise ValueError("mode 必须为 espnow 或 lan")
         if not isinstance(peer, str):
@@ -294,8 +450,10 @@ class Wireless:
             # Explicit configure never reads RAM groups and never removes a
             # pending-reset guard installed by pair().
             try:
-                result = self._robot._request("wireless.configure",
-                    dict(mode=mode, peer=peer, key=key, channel=channel, port=port))
+                options = dict(mode=mode, peer=peer, key=key, channel=channel, port=port)
+                if role is not None:
+                    options["role"] = role
+                result = self._robot._request("wireless.configure", options)
             except DeviceError as error:
                 # Validation never echoes a key; keep that guarantee even if
                 # a device includes the supplied key in its rejection text.
@@ -331,8 +489,9 @@ class Wireless:
                 if group is None or "peer" not in group:
                     raise UnsupportedCapability("所选组尚无地址；当前固件只支持一个已应用对端")
             state = self.status()
-            if state["role"] != "master" or not state["configured"] or not state["ready"]:
-                raise UnsupportedCapability("无线节点需要已配置且就绪的 master 固件")
+            roles = ("master", "slave") if self._robot._info.get("capabilities", {}).get("wireless_bidirectional") is True else ("master",)
+            if state["role"] not in roles or not state["configured"] or not state["ready"]:
+                raise UnsupportedCapability("无线节点需要已配置且就绪的角色；旧固件仅支持 master 发起控制")
             if group is not None:
                 same = state["mode"] == group["mode"] and state["peer"].lower() == group["peer"].lower()
                 same = same and (state["channel"] == group["channel"] if group["mode"] == "espnow"
@@ -374,12 +533,7 @@ class _TunnelTransport:
         if not isinstance(request, dict) or request.get("op") not in _REMOTE_OPS:
             raise UnsupportedCapability("无线节点仅支持状态、会话、板载灯、常规引脚和运行态屏幕操作")
         result = self._parent._request("wireless.request", {"request": request})
-        reply = result.get("response")
-        if (not isinstance(reply, dict) or reply.get("kind") != "response"
-                or type(reply.get("protocol_version")) is not int or reply["protocol_version"] != 1
-                or reply.get("request_id") != request.get("request_id")
-                or type(reply.get("ok")) is not bool or not isinstance(reply.get("code"), str)):
-            raise ProtocolError("无线节点返回了不匹配或无效的协议回执；动作结果可能未知")
+        reply = _nested_reply(result.get("response"), request.get("request_id"))
         self._buffer.extend(json.dumps(reply, ensure_ascii=False, separators=(",", ":"),
                                        allow_nan=False).encode("utf-8") + b"\n")
 
@@ -412,6 +566,13 @@ class _RemoteDisplay(_RemoteScreen):
     def begin(self) -> dict:
         self._check()
         return self._robot.display.begin()
+
+    def rotation(self, value: int) -> dict:
+        self._check()
+        if any(robot._info.get("capabilities", {}).get("display_rotation") is not True
+               for robot in (self._master, self._robot)):
+            raise UnsupportedCapability("无线屏幕旋转需要主机和从机均更新至 0.12.0-dev.1 或以上统一固件（display_rotation）")
+        return self._robot.display.rotation(value)
 
     def fill(self, color="black") -> dict:
         self._check()

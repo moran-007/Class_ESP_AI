@@ -1,5 +1,6 @@
 #include "device_core.h"
 #include "wireless_types.h"
+#include "wireless_events.h"
 #include <cstring>
 
 namespace ai_maker {
@@ -26,6 +27,25 @@ bool parseIndicatorColor(JsonVariantConst value, std::array<int, 3>& color) {
 }
 void writeIndicatorColor(JsonObject target, const std::array<int, 3>& color) {
   target["red"] = color[0]; target["green"] = color[1]; target["blue"] = color[2];
+}
+bool savedProfile(const std::string& stored, JsonDocument& document, WirelessProfile& profile) {
+  std::string error;
+  return stored.size() <= 256 && !deserializeJson(document, stored) &&
+      parseWirelessProfile(document.as<JsonObjectConst>(), profile, error);
+}
+bool eventBatch(JsonDocument& document, int limit) {
+  if (!document.is<JsonObject>() || !document["events"].is<JsonArray>() ||
+      document["events"].size() > static_cast<size_t>(limit) ||
+      !document["dropped"].is<uint32_t>() || document["dropped"].is<bool>()) return false;
+  for (JsonObjectConst event : document["events"].as<JsonArrayConst>()) {
+    if (event.isNull() || event.size() != 4 || !validText(event["name"], 32) ||
+        !event["data"].is<JsonObjectConst>() || !validText(event["source"], 64) ||
+        !event["sequence"].is<uint32_t>() || event["sequence"].is<bool>() ||
+        event["sequence"].as<uint32_t>() == 0) return false;
+    std::string data, envelope, error; serializeJson(event["data"], data);
+    if (!WirelessEvents::encode(event["name"].as<std::string>(), data, envelope, error)) return false;
+  }
+  return true;
 }
 }
 
@@ -62,7 +82,7 @@ bool DeviceCore::wirelessIndicatorPin(int pin) const {
 
 bool DeviceCore::wirelessIndicatorConflict(const WirelessIndicatorSpec& spec) const {
   if (spec.mode != WirelessIndicatorSpec::Mode::Gpio) return false;
-  if (servoForPin(spec.pin) || audioPin(spec.pin) || modes_[spec.pin] != PinMode::Unset) return true;
+  if (servoForPin(spec.pin) || audioPin(spec.pin) || sdPin(spec.pin) || modes_[spec.pin] != PinMode::Unset) return true;
   if (!display_.enabled) return false;
   for (int pin : {display_.sck, display_.mosi, display_.cs, display_.dc, display_.rst, display_.backlight})
     if (pin == spec.pin) return true;
@@ -181,14 +201,98 @@ void DeviceCore::writeWirelessIndicatorInfo(JsonObject target) const {
 
 void DeviceCore::dispatchWireless(const std::string& op, JsonObjectConst args, JsonDocument& response) {
   if (!hardware_.wirelessAvailable())
-    return reject(response, "UNSUPPORTED_CAPABILITY", "Build master or slave firmware for wireless IO");
+    return reject(response, "UNSUPPORTED_CAPABILITY", "Wireless IO is unavailable on this hardware");
   if (op == "wireless.status") {
     if (args.size()) return reject(response, "INVALID_ARGUMENT", "wireless.status takes no arguments");
     JsonDocument status;
     if (deserializeJson(status, hardware_.wirelessStatus()) || !status.is<JsonObject>())
       return reject(response, "HARDWARE_ERROR", "Wireless status unavailable");
     response["data"] = status;
+    JsonDocument saved; WirelessProfile profile;
+    const bool configured = savedProfile(hardware_.loadWirelessProfile(), saved, profile) && profile.role_configured;
+    response["data"]["saved_role"] = configured ? profile.role : "off";
+    response["data"]["saved_role_configured"] = configured;
+    response["data"].remove("key");
     writeWirelessIndicatorInfo(response["data"]["indicator"].to<JsonObject>());
+    return;
+  }
+  if (op == "wireless.events") {
+    if (args.size() > 1 || (args.size() == 1 && args["limit"].isUnbound()) ||
+        (!args["limit"].isUnbound() && (!args["limit"].is<int>() || args["limit"].is<bool>() ||
+         args["limit"].as<int>() < 1 || args["limit"].as<int>() > 4)))
+      return reject(response, "INVALID_ARGUMENT", "Expected optional integer limit1..4");
+    const int limit = args["limit"].isUnbound() ? 4 : args["limit"].as<int>();
+    const auto batch = hardware_.wirelessReadEvents(limit);
+    JsonDocument document;
+    if (batch.size() > kMaxLine || deserializeJson(document, batch, DeserializationOption::NestingLimit(24)) ||
+        !eventBatch(document, limit))
+      return reject(response, "HARDWARE_ERROR", "Invalid wireless event batch");
+    response["data"] = document;
+    response["data"]["physical_verified"] = false;
+    if (measureJson(response) > kMaxLine)
+      return reject(response, "RESPONSE_TOO_LARGE", "Wireless event batch exceeds USB line limit");
+    return;
+  }
+  if (op == "wireless.emit") {
+    if (args.size() != 2 || !validText(args["name"], 32) || !args["data"].is<JsonObjectConst>())
+      return reject(response, "INVALID_ARGUMENT", "Expected event name and object data");
+    std::string data, envelope, error;
+    serializeJson(args["data"], data);
+    const auto name = args["name"].as<std::string>();
+    if (!WirelessEvents::encode(name, data, envelope, error))
+      return reject(response, "INVALID_ARGUMENT", "Event name must match [A-Za-z][A-Za-z0-9_.-]{0,31}; object data <=384 bytes and envelope <=512 bytes");
+    uint32_t sequence = 0;
+    if (!hardware_.wirelessPublishEvent(name, data, sequence, error))
+      return reject(response, error == "WIRELESS_SEND_FAILED" ? "WIRELESS_SEND_FAILED" : "WIRELESS_NOT_READY",
+                    "Wireless event failed; delivery is unconfirmed and no automatic retry is made");
+    if (!sequence)
+      return reject(response, "HARDWARE_ERROR", "Wireless event returned an invalid sequence; delivery remains unconfirmed");
+    response["data"]["sent"] = true; response["data"]["sequence"] = sequence;
+    response["data"]["delivery"] = "unconfirmed"; response["data"]["physical_verified"] = false;
+    return;
+  }
+  if (op == "wireless.role.set" || op == "wireless.apply") {
+    if (!maintenance_)
+      return reject(response, "MAINTENANCE_REQUIRED", "Enter maintenance before applying wireless role or profile");
+    const bool changing = op == "wireless.role.set";
+    if ((changing && (args.size() != 1 || !validText(args["role"], 6) ||
+        (args["role"] != "master" && args["role"] != "slave" && args["role"] != "off"))) || (!changing && args.size()))
+      return reject(response, "INVALID_ARGUMENT", "role.set requires role off/master/slave; apply takes no arguments");
+    std::string stored = hardware_.loadWirelessProfile();
+    JsonDocument document; WirelessProfile profile;
+    if (stored.empty() && changing) document["mode"] = "off";
+    else if (!savedProfile(stored, document, profile))
+      return reject(response, "INVALID_ARGUMENT", "Saved wireless profile is unavailable or invalid; configure it before applying");
+    if (changing) {
+      document["role"] = args["role"];
+      std::string error;
+      if (!parseWirelessProfile(document.as<JsonObjectConst>(), profile, error))
+        return reject(response, "INVALID_ARGUMENT", "Saved wireless profile is invalid; configure it before changing role");
+      stored.clear(); serializeJson(document, stored);
+      if (!hardware_.saveWirelessProfile(stored))
+        return reject(response, "STORAGE_ERROR", "Wireless role was not saved; active profile unchanged");
+    } else if (!profile.role_configured)
+      return reject(response, "WIRELESS_NOT_READY", "Set an explicit wireless role before applying a legacy profile");
+    const bool wifi_available = hardware_.wifiAvailable();
+    std::string error;
+    if (!hardware_.applyWirelessProfile(stored, error)) {
+      reject(response, "HARDWARE_ERROR", changing ? "Wireless role saved; applying failed, check wireless.status and retry wireless.apply" :
+             "Applying saved wireless profile failed; check wireless.status");
+      response["data"]["saved"] = true; response["data"]["applied"] = false;
+      response["data"]["reboot_required"] = false; response["data"]["role"] = profile.role;
+      return;
+    }
+    // ESP-NOW startup deliberately skips Wi-Fi credentials. Reload them when
+    // hot applying a profile makes normal station Wi-Fi available again.
+    if (!wifi_available && hardware_.wifiAvailable()) {
+      wifi_saved_ = {}; wifi_candidate_ = {}; wifi_ip_.clear();
+      wifi_connecting_ = wifi_retry_ = false;
+      wifi_state_ = "unconfigured"; wifi_provisioning_ = "idle"; wifi_error_ = "";
+      loadWifi();
+    }
+    if (changing) response["data"]["saved"] = true;
+    response["data"]["applied"] = true; response["data"]["reboot_required"] = false;
+    response["data"]["role"] = profile.role;
     return;
   }
   if (op == "wireless.indicator.configure") {
@@ -219,12 +323,21 @@ void DeviceCore::dispatchWireless(const std::string& op, JsonObjectConst args, J
     return;
   }
   if (op == "wireless.configure") {
-    WirelessProfile profile; std::string error;
-    if (!parseWirelessProfile(args, profile, error))
-      return reject(response, "INVALID_ARGUMENT", "Expected mode espnow/lan, unicast peer, 32 hex key, channel1..13, port1024..65535");
-    JsonDocument record;
-    record["mode"] = profile.mode; record["peer"] = profile.peer; record["key"] = profile.key;
-    record["channel"] = profile.channel; record["port"] = profile.port;
+    WirelessProfile profile; std::string error; JsonDocument record;
+    record.set(args);
+    if (args["role"].isUnbound()) {
+      JsonDocument saved; WirelessProfile previous;
+      if (!savedProfile(hardware_.loadWirelessProfile(), saved, previous) || !previous.role_configured)
+        return reject(response, "INVALID_ARGUMENT", "Wireless role is required until explicitly saved; choose off, master or slave");
+      record["role"] = previous.role;
+    }
+    if (!parseWirelessProfile(record.as<JsonObjectConst>(), profile, error))
+      return reject(response, "INVALID_ARGUMENT", "Expected role off/master/slave, mode espnow/lan, unicast peer, 32 hex key, channel1..13, port1024..65535; mode off permits an unpaired role");
+    record["role"] = profile.role; record["mode"] = profile.mode;
+    if (profile.mode != "off") {
+      record["peer"] = profile.peer; record["key"] = profile.key;
+      record["channel"] = profile.channel; record["port"] = profile.port;
+    }
     std::string stored; serializeJson(record, stored);
     if (!hardware_.saveWirelessProfile(stored))
       return reject(response, "STORAGE_ERROR", "Wireless profile could not be saved; active profile unchanged");
@@ -233,8 +346,9 @@ void DeviceCore::dispatchWireless(const std::string& op, JsonObjectConst args, J
     return;
   }
   JsonDocument status;
-  if (deserializeJson(status, hardware_.wirelessStatus()) || status["role"] != "master")
-    return reject(response, "UNSUPPORTED_CAPABILITY", "Only master firmware can forward wireless IO");
+  if (deserializeJson(status, hardware_.wirelessStatus()) ||
+      (status["role"] != "master" && status["role"] != "slave"))
+    return reject(response, "WIRELESS_NOT_READY", "Set and apply a master or slave role before wireless requests");
   if (args.size() != 1 || !args["request"].is<JsonObjectConst>())
     return reject(response, "INVALID_ARGUMENT", "Expected one nested request object");
   const auto request = args["request"].as<JsonObjectConst>();

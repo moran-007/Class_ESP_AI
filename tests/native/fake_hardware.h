@@ -36,6 +36,7 @@ class FakeHardware : public ai_maker::Hardware {
   ai_maker::DisplaySpec display;
   int display_brightness = 100;
   size_t display_writes = 0;
+  size_t display_rotations = 0;
   bool audio_begin_ok = true, audio_capture_ok = true, audio_play_ok = true;
   bool audio_read_ok = true, audio_write_ok = true, audio_finish_ok = true;
   bool audio_stop_ok = true, audio_release_ok = true;
@@ -110,6 +111,11 @@ class FakeHardware : public ai_maker::Hardware {
   bool brightnessDisplay(int percent) override {
     if (!output_ok || !display_active) return false;
     display_brightness = percent; return true;
+  }
+  bool rotationDisplay(int rotation) override {
+    ++display_rotations;
+    if (!output_ok || !display_active || rotation < 0 || rotation > 3) return false;
+    display.rotation = rotation; ++display_writes; return true;
   }
   bool releaseDisplay() override { display_active = false; return true; }
   bool beginAudio(const ai_maker::AudioSpec& value) override {

@@ -4,6 +4,12 @@
 
 用 `copy_examples('AI示例')` 复制 22 个 AI 示例。可运行 [52_image_preview.py](ai_labs/52_image_preview.py) 或 [53_gesture_preview.py](ai_labs/53_gesture_preview.py) 检查电脑摄像头和预览。无线分支的 AI 示例位于 `ai_labs/`。训练与协同示例见[分支使用说明](../../docs/AI实验室分支使用说明.md)。
 
+[48_session_pins.py](48_session_pins.py)同步主分支新规则，默认只说明；指定实际空闲 --pin N --run 后演示GPIO/舵机声明冲突，不发送舵机动作、不写保存接线。需SDK0.13.0.dev3与统一固件0.12.0-dev.2。旧固件fallback及两个分支范围见[同步说明](../../docs/主分支引脚规则同步.md)。29号无线入口保持原样。
+
+教学全功能检查新增[45状态查询](45_teaching_status_check.py)、[46音频手测](46_teaching_audio_check.py)、[47常规引脚手测](47_teaching_pin_check.py)。45默认只读COM4/5；46/47默认只说明，顶部填实际引脚后加 `--run`，缺参数在打开串口前拒绝。音频使用从机本地USB；47可用 `--wireless` 测常规IO，但舵机仅本地。参数与错误见[功能对标](../../docs/教学功能对标与测试.md)，项目与时长见[课程规划](../../docs/简易课程规划.md)。
+
+01现为只读；18仅 `--wifi` 才保存网络，默认只测RGB；系统连接灯开启时普通RGB仍会RESOURCE_CONFLICT，需显式off。40默认复用当前配对，保存页尺寸不符时跳过旧页、继续直接文字，不重写作品。
+
 实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
 这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。本地新包尚未发布GitHub附件，公开0.9.0下载仍提供旧SDK。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。
@@ -51,9 +57,15 @@
 | [38_short_pair_now.py](38_short_pair_now.py) | SDK0.12.0.dev2 / 沿用固件0.11.0-dev.1：双USB用NOW(index=1)、同码和配对(1)保存双方；成功后显式start，关闭后手动RESET，不自动复位或重试。 |
 | [39_short_pair_lan.py](39_short_pair_lan.py) | 同上：双USB准备ip1/ip2等独立RAM预设，选组1与同码配对；16槽不是1对多，只有所选组写现有单peer固件。 |
 | [40_wireless_screen.py](40_wireless_screen.py) | SDK0.12.0.dev3 / 两板固件0.11.0-dev.4：主机按ip1与从机(1)无线切换已保存home/status页、更新文字，最后直接清屏写字；复用从机ST7735s 160×128接线，不保存页面或Program。 |
+| [30_sd_probe.py](30_sd_probe.py) | 本次源码SDK/教学固件及sd_probe能力。按当前PCB四位SDMMC1/8/13/2/9/12、CD5进行卡初始化、容量和首扇区只读CRC32测试；20MHz，结束释放引脚，不写卡/格式化/挂载文件系统。 |
+| [31_sd_media.py](31_sd_media.py) | 本轮源码SDK/教学固件及sd_files能力。在新测试目录独占写入BMP/TXT/WAV，读回SHA256，再经电脑中继显示图片、中文文字与音频元数据。SD1/8/13/2/9/12/CD5；TFT10/11/RST7/DC21/CS14/BL6，ST7789 240×320、rotation1。不覆盖/删除/格式化，不播Codec声音，资产留卡。 |
 | [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
+
+SD媒体测试使用当前PCB明确接线，不依赖本机素材文件或配置窗口；显示由电脑解码后发送，不是脱机执行。软件owner为空不证明焊接线路电气空闲；[PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)仅给可行性判断，本轮不执行引脚复用或模式切换。
+
+媒体测试不做现场拔插：文件操作/清理首次观察到CD拔卡后锁存NO_CARD，插回卡也需成功release后重新mount，不继续旧上传。清理失败保留owner；未观察到的瞬间拔插不能保证检测，异常可能留部分文件，不自动删除/重发，不构成热插拔无损或掉电耐久测试。
 
 音频功能要求教学固件0.5.0；旧固件会明确报不支持，不模拟成功。默认接线来自原项目但不是强制接口。INMP441的SD是**音频数据输出**，接ESP32 din；MAX98357A的DIN接ESP32 dout，功放SD/EN是**关断控制**，不是数据。换线先维护、断电。麦克风L/R接地选left；若接高电平，set中改mic_channel="right"。
 
@@ -88,3 +100,21 @@ Program只保存允许的设备流程。25～26的页面函数在电脑构建时
 
 
 dev.6已完成两板app-only升级/校验、自选黄/紫、32轮交互、重启保持和恢复默认绿/蓝；用户确认黄常亮/紫闪正常。配置/Program完整校验与页CRC保持，全native、SDK343项/跳过1项及三角色编译/交叉审查通过。GPIO电气、ESP-NOW和实际断电仍另验，所有物理反馈独立于physical_verified=False。
+
+
+分布式SDK0.13.0.dev0/统一固件0.12.0-dev.0新增[42软件设置角色](42_unified_wireless_roles.py)、[43双向请求与事件](43_bidirectional_events.py)。两板使用同一BIN，填COM5/4，复用原配对；只做通信回执，不展示灯/屏幕效果。完整参数、迁移和验证见[说明](../../docs/分布式控制.md)。
+
+
+本轮42/43已在COM4/5真实运行：同BIN、主从热切、42轮并发双向查询、主动事件/队列与重启保持通过。两板最终COM5主/COM4从，原灯/屏幕/Program配置保持，不做效果展示。已知首轮栈/epoch问题已修并重测，证据与限制见[最终记录](../../docs/分布式控制.md#最终实板与交付记录2026-12-06)。
+
+新增 [44_wireless_screen_interactive.py](44_wireless_screen_interactive.py)，使用 SDK0.13.0.dev0 和统一固件0.12.0-dev.0。只通过主机 COM5 USB 输入文字，复用已保存配对无线控制 COM4 屏幕；不改配对、接线、页面包或 Program。在当前分支根目录运行：
+
+```powershell
+.\.venv\Scripts\python.exe examples/portable/44_wireless_screen_interactive.py
+```
+
+默认显示两行 `1234`、`9999`；继续在 `发送文字>` 输入内容并回车，输入字面量 `\n` 可换行，`/q` 或 Ctrl+C 退出。也可加 `--port COM5 --text '你好\n同学' --hold 10`，显示十秒后退出。文字为 1～192 个 UTF-8 字节，不自动折行；保持脚本运行供观察，退出释放屏幕，仅原默认页启用时恢复该页；接管停止正在运行的 Program，退出不自动重启，保存策略保持，本次文字不固化。无需同时打开 COM4 控制会话。2026-12-06 已获 COM5→COM4 LAN 指令回执，用户确认“两行显示正常”；协议 `physical_verified=False` 保持不变。完整说明见[交互文字测试](../../docs/分布式控制.md#交互屏幕文字测试)。
+
+44新增方向命令需 SDK0.13.0.dev1 / 两板同BIN固件0.12.0-dev.1 和双方 `display_rotation` 能力：`/p` 使用顶部 `PORTRAIT_ROTATION=0`、`/l` 使用 `LANDSCAPE_ROTATION=3`，均可按安装朝向修改；`/r0`～`/r3`直接指定方向，`/r`查询。切换后重画最后成功文字；`--rotation 0` 可选初始方向，省略时保留保存方向并兼容原文字能力。ST7789 240×320的0/2为240×320、1/3为320×240；ST7735S仍支持0/2 128×160、1/3 160×128。切换清屏、不自动重排，不写保存方向/页面/Program，退出使用保存方向，默认页按原启用策略决定。
+
+当前COM4实际屏幕由用户说明为ST7789 240×320 7针，本地另行保存了正确面板/invert=True/默认方向3，原引脚与亮度60保持（revision29）；用户确认竖0正常、横1倒置、横3朝向正确。因此本屏 `/p`、`/l` 默认0/3，省略 `--rotation` 下次直接使用正确横屏。型号并非自动检测，首轮ST7735S profile的回执不是实物尺寸识别。旧160×128页面/Program字节与策略保留，不缩放、不改Program自带映射；本轮只实时Python控制。实物确认单列且physical_verified=False不变，见[本轮验证](../../docs/verification.md)与[完整合同](../../docs/分布式控制.md#运行时横竖屏与44交互命令)。

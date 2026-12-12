@@ -1,5 +1,11 @@
 # 本地版本验证记录
 
+## 分支固件源码交付复核（0.18.0+distributed.1）
+
+本批独立于前一提交的 AI 实验室同步。复核了 ESP32-S3 原生 USB、GPIO48 应用构建 runtime（1,516,224 字节），构建快照与待推送的固件源码和分区表一致，SDMMC DMA 防护已启用。无线多机主、从角色补做目标编译。新 SDK wheel 核对了源码、依赖、22 份示例和模型资源。
+
+复跑 SD、驱动和相关会话/无线专项。Python SDK 专项 **103 项通过**。独立只读审查复核了构建覆盖、驱动和协议发布边界。检查没有连接实物，板端和双板实测继续以此前分项记录为准。
+
 ## AI 实验室分支同步（0.18.0+distributed）
 
 已同步十二个 AI 实验室、图像和手势模型及 22 个短例。AI 短例放在 `examples/portable/ai_labs/`，原无线示例编号查找保持正常。
@@ -7,6 +13,62 @@
 Python SDK 共 503 项，470 项通过、33 项跳过，跳过项包含未启用的原生核心或硬件路径。实验室套件 38 项通过。校验实际 wheel 内源码、示例、资源、授权文件及依赖描述，两份内置模型在中文路径安装后用静态测试图和注入帧完成离线推理。
 
 本次同步未改动固件源码或板端协议。没有在这个分支重做开发板、真实摄像头或无线双板实测。各项适用条件见[分支使用说明](AI实验室分支使用说明.md)。
+
+<!-- sd-media-root:verification:begin -->
+## SD 写卡与图文显示（本次未发布扩展）
+
+验证日期：2026-12-09。本轮使用当前PCB固定线路，不做GPIO复用、1位/SPI模式切换或重映射。用户要求的复用部分仅判断可行性，见 [PCB引脚占用与复用说明](PCB引脚占用与复用说明.md)。旧 `codex/sdk-0.11.0` 分支按用户要求继续暂缓。
+
+- **已实现**：`sd_files`能力、显式FAT挂载、新建唯一测试目录、独占新文件分块上传、CRC32校验、受限读回和分页目录。仅 `/ai_maker_test/<16～32位小写hex>/<ASCII文件名>`；同次挂载最多8个新目录、文件最多1MiB、块最多768字节、列表最多256项。不覆盖、删除或格式化，异常partial保留。挂载期间保留SD七线owner，清理成功才解除。
+- **自动化检查通过**：主分支完整主机C++回归、原SD核心10组/probe HAL8组、新文件协议、最终文件HAL14组、DMA防护12项通过。SDK完整286项，1项可自由修改的学员实验跳过，其余通过；审查修复后另重跑全部SD相关68项（含4项生产C++联调）全部通过。新增媒体/文件SDK检查21项。软件检查没有代替当前卡或画面验收。
+- **独立只读审查通过**：首次观察拔卡后锁存失效，插回也不续用旧挂载；隔离旧card事务回调阻止关闭文件刷新旧FAT到替换卡。card只消费一次，VFS/host/GPIO分阶段清理；挂载失败的遗留host也核对状态，清理失败保留owner。慢速文件操作与释放补偿租约。修复后14组故障测试及独立复核通过，无遗留阻断项。未测试实物拔插，不能保证未被CD观察到的瞬间换卡或热插拔无损。
+
+| 分支 | 本轮主机C++ / SD SDK联调 | ESP32-S3原生USB目标 | 实板 |
+|---|---|---|---|
+| `main` | 通过；完整SDK286项，跳过1项 | 通过，应用1,443,680字节 | 写卡、复位读回、画面确认通过 |
+| `codex/teaching-session-pins` | 通过；完整SDK286项，跳过1项 | 通过，应用1,443,696字节 | 未烧录此分支 |
+| `codex/distributed-control` | 通过；完整SDK422项，跳过1项 | 通过，应用1,516,224字节 | 未烧录此分支 |
+| `codex/wireless-multidevice` | 通过；完整SDK389项，跳过1项 | 通过，应用1,483,808字节 | 未烧录此分支 |
+| `codex/sdk-0.11.0` | 用户暂缓，不同步本轮文件扩展 | 暂缓 | 未烧录此分支 |
+
+- **主分支烧录通过**：沿用用户“可以直接进行测试，无需备份”的授权，未备份旧应用。COM12实读确认当前app0在`0x10000`、容量3MiB，只更新1,443,680字节应用，SHA256为`b7666cab859fa0d923698c61bbe37d58cbd5e7ce4ba60e2b006fa630fdf8d314`；写入摘要和独立`verify-flash`均通过。没有把教学构建参考分区表或merged镜像写到实板；bootloader/分区/NVS未作为烧录目标，分区表与otadata前后读回逐字节相同。最终ELF已确认SDMMC DMA wrapper及原函数存在，构建清单标记guard启用。
+- **SD写入与读回通过**：SD保持四位20MHz，容量31,267,487,744字节。本次目录 `/ai_maker_test/375d22694eca45978339c7bf1aea2223` 中保留以下文件，均为独占新建，未覆盖或删除卡上既有内容；正常写入/关闭后完整读回SHA256一致。随后MCU复位、重新挂载，再次读回三文件校验一致；这不等同突然断电耐久或整卡完整性测试。
+
+| 文件 | 字节数 | SHA256 | 首次及复位后读回 |
+|---|---:|---|---|
+| `test.bmp` | 9,270 | `b2ae4d5800837bfb87c2eb86bcaf03a7da6d09ccadf3ce1d6e76444cca692e1c` | 通过 |
+| `notice.txt` | 115 | `21692bcf965d78996396aaf73f563bf4ad0d8e66cd2308ed21ad3400bb96263c` | 通过 |
+| `tone.wav` | 12,844 | `40e72bcbdbc3e9cf12c594ee24a45a652ce71603e1d20e4aa5ed568bcfea878d` | 通过 |
+
+- **显示命令及人工画面确认通过**：使用从SD读回的BMP和中文TXT，经USB到电脑解码，再经现有`display.bitmap/text`发送TFT；320×240画面中图像分8块发送，显示图片、中文和WAV名称/字节数/时长。保留画面60秒，用户明确反馈“**三项显示正常**”。这项人工观察单列记录；协议回执的`physical_verified=False`继续保持原义，没有由软件静默改成True。
+- **音频边界**：WAV为16kHz、单声道PCM16、0.4秒，本轮只存储、完整读回和显示元数据，没有设置Codec/功放、没有发声，不声明板端脱机SD音频播放。
+- **清理通过**：SD卸载后`filesystem_mounted=False/cleanup_ok=True/pins_claimed=False`，七根SD信号owner均为空，屏幕驱动释放成功，会话关闭，配置修订号0→0。本轮未执行引脚复用实验；owner为空不代表PCB铜线断开。
+- **入口与记录**：[portable31](../examples/portable/31_sd_media.py)、[硬件06](../tests/hardware/06_sd_media.py)、[SD/TFT接线](SD卡测试与接线.md)。SD为CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5；TFT为SCLK10/MOSI11/CS14/DC21/RST7/BL6、ST7789 240×320、rotation1，线路互不重叠。原始构建/串口/元数据/人工反馈记录在忽略目录`output/sd_media/`，不作为源码或发布资产；未提交、推送或发布。
+<!-- sd-media-root:verification:end -->
+
+<!-- sd-integration:verification:begin -->
+## SDMMC 只读探测（本次未发布扩展）
+
+本轮验证日期：2026-12-09。当前PCB测试以参考项目 `fixed_robot_sd_20261028/esp32_multi_mic_device/hardware_pins.h` 为准：SD为CLK1、CMD8、D0=13、D1=2、D2=9、D3=12、低有效CD5；TFT为SCLK10/MOSI11/RST7/DC21/CS14/BL6，二者不重叠。完整信号表见 [SD卡测试与接线](SD卡测试与接线.md)。
+
+- **已实现**：`robot.sd.probe/status/release`、四位SDMMC单次探测、物理容量、首扇区内部DMA读取及CRC32；状态查询只读缓存，故障清理保留占用并可重试。未搬参考项目会写卡建目录的初始化逻辑，不挂载文件系统、不格式化、不写卡/NVS，不提供文件读写。同步探测时间计入会话续租补偿，覆盖9秒探测和计时回绕。
+- **自动化检查通过**：以下四条有效分支的主机C++核心/驱动构建及回归均通过，其中本次SD核心10组、真实驱动故障注入8组；两个无线分支另外通过SD/无线指示灯双向占用、故障占用保留及独立引脚共存检查。四分支各14项SDK/脚本测试和2项SDK到生产C++线协议联调均通过。独立只读审查已检查协议、DMA、资源清理、旧板冲突和当前PCB共存，未发现遗留代码阻断项。
+
+| 分支 | SDK完整回归 | ESP32-S3原生USB目标编译 | 实板测试 |
+|---|---|---|---|
+| `main` | 263项，跳过1项学员实验，其余通过 | 通过，应用1,399,088字节 | COM12读取与清理通过 |
+| `codex/teaching-session-pins` | 263项，跳过1项，其余通过 | 通过，应用1,399,104字节 | 未烧录此分支 |
+| `codex/distributed-control` | 399项，跳过1项，其余通过 | 通过，应用1,472,096字节 | 未烧录此分支 |
+| `codex/wireless-multidevice` | 366项，跳过1项，其余通过 | 通过，应用1,439,328字节 | 未烧录此分支 |
+| `codex/sdk-0.11.0` | 已同步源码增量；按用户最新要求暂不继续验证 | 暂缓 | 未烧录此分支 |
+
+主分支网页编辑器6项通过。完整配置/课程回归20项中19项通过，1项既有失败：`tests/guide_shared/11_image.py`中的学员端口为字面值`PORT`，而共享课程测试期待`TEST-SHARED`。该文件在本次开始时已修改，本轮没有改回学员端口，故不将完整配置回归记为全通过。`tests/quick/`不作为默认固定基线。
+
+- **主分支烧录与实板回执通过**：按用户“可以直接进行测试，无需备份”的授权，未备份旧应用；只读确认COM12为参考项目对应ESP32-S3，并解析实板分区与启动记录：当前app0位于`0x10000`，容量3MiB。本轮只写该槽的主分支应用1,399,088字节，SHA256为`46c0e2fc90a8ab29bd136b75f4a1e8314350754adf3fe3dba421e8787d3c0e1f`；写入摘要校验及独立`verify-flash`均通过。实板是参考机器人的双OTA布局，没有用教学构建的参考分区表或整板合并镜像覆盖；分区表与otadata前后读回逐字节一致，未执行bootloader/分区/NVS写入或清卡。
+- **SD实板结果**：固件回执`sd_probe=true`，默认4位/20MHz，`present/initialized/read_ok/cleanup_ok=true`、`pins_claimed=false`、`error`为空；物理容量31,267,487,744字节、扇区512字节、第0扇区CRC32为483601394（十六进制`0x1cd32bf2`），单次探测约0.045秒。缓存与本轮报告一致，测试后七根SD信号owner均为空、配置修订号0→0、会话已关闭；正式入口`tests/hardware/05_sd.py --port COM12 --run`再次通过。
+- **实物确认待验证**：以上是当前板端自动回执，不等同于人工观察、整卡数据完整性、文件系统可用空间或读写耐久验收；`physical_verified=False`保持原义，未做写卡/格式化/拔插实物测试。首扇区CRC32未与已知卡内容比较，不证明整卡完整。
+- **记录与交付**：原始构建、串口和元数据记录在本机忽略目录`output/sd_integration/`，不纳入源码或发布资产。各分支版本及原有未提交工作保留；本轮未提交、推送或发布。入口：[portable30](../examples/portable/30_sd_probe.py)、[硬件检查](../tests/hardware/05_sd.py)、[开发指南](开发指南.md#sd-卡只读探测本次未发布扩展)、[协议](../protocols/sd-v1.md)。
+<!-- sd-integration:verification:end -->
 
 ## COM4 GPIO11微型电调低油门实物测试（2026-12-02）
 
@@ -630,3 +692,73 @@ SDK `0.12.0.dev2` 新增 `Robot.NOW`、本板 `ip()`、对端 `ip1`～`ip16`、`
 - 忽略目录证据：indicator-colors-hardware-test.json（success=True，14记录；人工反馈单列）、indicator-colors-artifact-verification.json、indicator-colors-native/python-tests与三角色build日志、flash_preflight的两板应用write/verify/reboot日志。安装的真实应用与编译参考分区分别处理，原教学main保留。
 
 Checkpoint：implementation→独立交叉change-review→已授权本地应用安装与实板验证完成；proof/review/ship证据均具备，下一项none。后续新需求另行开发，不推送或发布。
+
+
+## 统一分布式控制：SDK0.13.0.dev0 / 固件0.12.0-dev.0（2026-12-06）
+
+新worktree与分支codex/distributed-control基于已上传的e110448；同款板同BIN，NVS role off/master/slave；新set_role/apply热重建链路，不重启MCU。双方可发/收请求、返回数据与主动Event7，保留原资源与会话约束。自动选举、故障接管、多peer未实现。
+
+全native最终通过（distributed-native-complete.log）；SDK363项/跳过1项、25.790秒，配置20/editor6通过；Core、SDK、transport独立交叉审查及最终边界修复审查PASS。统一ESP32目标编译通过，40份cpp/h与sketch一致、4BIN大小/SHA匹配，无角色宏；readEvents静态栈32字节。最终应用1427808字节/SHA256 b46af88cf6f5d732f607d00df747724cacfb62e57720d490159e009b315089df。
+
+COM4/5按已核对factory0x10000仅刷同一应用、verify均成功。旧记录首次默认off且peer保留，42软件设角色成功；初始20/交换主从10/同master4/同slave4/off恢复4轮并发互查，总84请求，均匹配对端boot_id。双向主动中文事件、MCU自主link.connected、8条队列丢旧/累计dropped、热切三轮即发事件全通过。热切boot_id不变；随后显式复位验证角色持久化，最后恢复COM5主/COM4从，并真实运行43双向lesson.message均收到。最终报告distributed-hardware-test.json success=True、19记录。
+
+完整config/Program下载SHA、enabled/loop与RGB双色设置保持，修订号38/27、页CRC c70fa309未变；没有发送灯光/屏幕/舵机/GPIO展示动作，没有覆盖学生接线、页面或Program。physical_verified=False不改，无本轮光学/电气/ESP-NOW或实际断电确认；当前实板仅LAN。
+
+首轮发现并关闭：readEvents fallback局部WirelessEvents导致4496B任务栈预留，非空事件读取panic；直接空JSON修复为32B并加入512B编译门。热切RPC已到新boot但事件目标仍旧Probe标识，实板3/3即发丢失；认证RPC握手更新目标及Probe水位防回退后，乱序native红绿/实板三轮即发全绿。新对端epoch连接边沿也会重新主动上报，旧Ack不触发。早期失败及测试工具只读下载Program误用分别保留，未将失败冒充通过。
+
+详细API/限制、构建与产物、最短示例和分层验证见[分布式控制](分布式控制.md)。本机output报告、NVS/串口/临时工具均忽略，不作源码或发布资产；教学main和原多设备分支保持，未提交/推送/发布。Checkpoint：实现→独立交叉审查→授权同BIN实板验证已完成，下一项none。
+
+## 交互屏幕文字示例44（2026-12-06）
+
+- 已实现：[44_wireless_screen_interactive.py](../examples/portable/44_wireless_screen_interactive.py)，只连接主机COM5，复用现有LAN配对无线控制COM4的已配置屏幕；默认文字为用户提供的两行 `1234`、`9999`。交互输入支持字面量 `\n` 换行、反复更新、`/q` 或 Ctrl+C 退出；也支持 `--text`、`--port`、`--hold`。没有增加SDK/固件接口，没有重编或烧录。
+- 软件与实板回执：43个portable文件AST、214条相关文档相对链接、`git diff --check`和44独立只读审查通过。真实运行默认交互文件，初次发送和输入 `1234\n9999` 再次发送均返回 `state=commanded, physical_verified=False`；等待输入期间从机display.active=True，心跳持续。193字节输入在清屏之前被拒绝，程序继续等候；`/q` 正常关闭，命令行 `--port COM5 --text '1234\n9999' --hold 2` 正常结束，退出码均0。
+- 实物确认：用户观察后回答“两行显示正常”，仅确认本轮这块ST7735s 160×128屏幕的指定文字与换行。协议 `physical_verified=False` 保持，未据此声称ESP-NOW、其他屏幕或退出后的光学效果通过。
+- 保存状态：两板完整配置查询SHA、保存页CRC及page_ids、Program保存/启用/循环/schema/interactive策略未变，boot_id未变；最终仍COM5 master/COM4 slave，ready=True、maintenance=False。普通远程控制接管会停止正在运行的Program，退出不自动重启Program；本轮未下载比较Program字节，不将运行状态和变量值当作保存内容。显示退出会释放，是否显示默认页按原startup设置，本次文字不固化。
+- 证据在忽略目录 `output/interactive-screen-before.json`、`interactive-screen-test.json`（success=True）；首次检查误比较program.info的running/page/elapsed等运行态导致断言失败，原比较保存在 `interactive-screen-runtime-comparison.json`，更正为保存策略后通过，未修改SDK或固件绕过。
+
+## 运行时横竖屏：SDK0.13.0.dev1 / 统一固件0.12.0-dev.1（2026-12-06）
+
+- 已实现：本地及远端 `display.rotation(0～3)`；有效方向与保存方向分离，清屏后重绘，保留配置/页面/Program。44支持 `/p`、`/l`、`/r0`～`/r3`、`/r` 和 `--rotation`，详情见[运行时横竖屏](分布式控制.md#运行时横竖屏与44交互命令)。
+- 自动化：Core新用例在旧实现返回UNSUPPORTED_OPERATION，驱动新用例先失败于runtime rotation must succeed，SDK新接口用例红→绿；最终全native通过，SDK373项/跳过1项（25.918秒），配置20项（3.432秒）、编辑器6项（3.153秒）通过。43个portable AST、95个Python文档代码块、275条相关本地相对链接及diff检查通过。独立Core/HAL/driver审查与SDK/44审查均无阻断，父代理重读diff并运行完整集成检查。
+- 目标编译与应用：统一native-usb/RGB48成功。40份cpp/h与sketch一致，4个BIN大小/SHA均匹配manifest，无主从编译宏；readEvents栈32字节static。应用1,429,488字节，SHA256 `ad1a71aef1225641153cf2afa65cea2d7d32646160c0ed4f18fc6be71d901b2d`。两板新读分区与otadata确认16MiB教学布局、factory 0x10000；只写同一应用、分别verify digest matched，不写bootloader/分区/NVS或merged镜像，不做整板备份。
+- 实板回执：COM5主/COM4从LAN共14项记录success=True。0/2为128×160，1/3为160×128，status.rotation与configured_rotation分开，旋转后继续显示用户提供的 `1234\n9999`；4次交换约0.0765～0.1414秒，为该次测量而非时延保证。竖屏x=128拒绝INVALID_ARGUMENT，保存横屏页拒绝CONFIG_INVALID，恢复横屏后原home页及文字可用；begin/release/远端session.close均恢复保存方向1。config查询SHA、完整Program下载SHA、页面CRC/ID/startup/default、配对peer/角色和指示颜色在前后相同，未修改学生内容。实际运行43，两向lesson.message都收到。
+- 首轮完整例程：44真实启动 `--rotation 0` 并保持等待输入，另用COM4只读连接确认active=True、rotation=0、128×160，随后 `/q` 正常退出。真实输入 `/p`、`/l`、`/r2`、`/r3`、`/r`、`/q` 的完整命令链也通过。此处尺寸仅来自当时保存的ST7735S配置，之后用户更正实际屏幕为ST7789，不能据此声称识别出实物分辨率。
+- 证据在忽略目录：rotation-core-red、rotation-sdk-red/green、rotation-native、rotation-python-tests、rotation-configuration/editor-tests、rotation-esp32-build日志；rotation-artifact-proof.json、rotation-before.json、rotation-hardware-test.json及两COM write/verify日志。不作源码或发布资产。无隔离构建初次缺少setuptools，按项目build-system使用隔离editable安装后SDK0.13.0.dev1元数据正确；配置测试初次未设置native环境跳过2项，补环境后最终20项全通过。
+- Checkpoint：implementation→独立change-review→授权app-only安装与实板回执验证已完成；用户随后更正屏幕型号并完成下述安装朝向校准。教学main和原多设备工作树保持，未提交、推送或发布。
+
+### 实际屏幕型号更正与安装朝向校准
+
+- 用户说明实际为“7789 240x320 7p”。SPI配置/回执不等于自动识别，初始沿用的 `st7735s_128x160` 是错误保存配置。按用户信息将COM4改为 `st7789_240x320`、`invert=True`，接线保持sck4/mosi5/cs15/dc7/rst6/backlight16、brightness60；配置修订27→28。仅在当前实例修正硬件类型，没有修改全局默认接线或其他电脑的基线。
+- 同一固件无需重编/重刷，ST7789四方向真实无线回执均通过：0/2竖屏240×320、1/3横屏320×240。44持续竖屏0，用户确认“竖屏正常，继续横屏”；横屏1用户确认“正常，方向倒置”；切到横屏3后用户确认“朝向正确”。这是本轮这块屏幕0/3的人工光学确认，2方向和其他硬件不据此确认；所有协议回执 `physical_verified=False` 保持。
+- 保存默认方向为3，COM4配置最终修订29；当前SDK/例程默认不指定旋转时按该配置初始化。44新增顶部 `PORTRAIT_ROTATION=0`、`LANDSCAPE_ROTATION=3`，`/p`、`/l`采用这两个可修改常量；`/r0`～`/r3`仍按精确数字，不改变公开API方向语义。校准相关10项focused测试先红→绿，最终10项通过（0.062秒）。真实运行更新后的44，`/p`→0/240×320、`/l`→3/320×240、`/r`查询及`/q`退出通过，串口已全部释放。
+- 保存Program下载SHA、页面CRC/ID/startup/default、peer/角色、连接灯配置均与本轮旋转前一致。配置类型/反相/默认方向是本轮明确修正的三个字段，不再声称最终config SHA与初始错误屏幕配置相同。原160×128页面不会自动缩放，在新屏幕尺寸下show会CONFIG_INVALID；保存Program仍有它自己的旧屏幕映射，未改其内容或启用策略，本轮只验证Python实时控制。
+- 新证据在忽略目录 `rotation-correct-st7789.json`、`rotation-st7789-test.json`、`rotation-portable44-st7789-calibrated.log` 与 `rotation-sdk-calibration-red/green.log`。ESP-NOW、实际断电、方向2和其他屏幕光学效果仍未确认。最终COM5主/COM4从、同BIN0.12.0-dev.1、维护关闭，原教学与多设备分支未改；下一项none。
+
+## 教学全部已有功能对标：SDK0.13.0.dev2 / 沿用固件0.12.0-dev.1（2026-12-06）
+
+范围：包含教学版的全部已有能力，以及当前分支的无线扩展。用户确认主机COM5为裸板，从机COM4有ST7789、功放和麦克风；常规引脚测试要求先放进文件、后续自行接线。原接线/页面/Program不覆盖，`tests/quick/`不作为标准回归也不修改。完整逐项边界见[功能对标与测试](教学功能对标与测试.md)，项目及时间见[简易课程规划](简易课程规划.md)。
+
+### 已实现与修正
+
+- SDK0.13.0.dev2：SerialTransport.read(0)不再误取首字节，非法size在串口访问前ValueError，正读取保持。新测试在旧实现观察red，修正后6项transport与协议35项focused均通过。
+- 01信息查询改为read_only，不接管停止固化程序。18默认不配网，--wifi才隐藏输入密码并保存一次；青色通过有效RGB通道设置。两例程在旧行为下用隔离复现观察控制会话/默认配网问题，修正后再通过真实SDK+生产native核心运行，01无session.open、18无wifi操作且LED有效、两者连接关闭。
+- 40默认复用当前已配对节点，显式IP保留匹配检查；保存页尺寸不符则跳过页面，继续实时文字，不覆盖旧页。旧实现经真实SDK通道在pages.show收CONFIG_INVALID，末尾文字未执行；修正后15项例程、22项无线屏幕回归通过，真实COM5→COM4运行也收到直接文字commanded。
+- 新增45只读教学状态检查、46音频手测、47常规引脚/已有本地舵机映射手测。46/47默认不打开设备，缺参数在串口前拒绝；仅--run执行。46通过生产native核心验证清理为audio.release→maintenance.exit→session.close，audio.begin仅一次，避免释放后用start又重新初始化；47禁止远程舵机且不写映射。新增简易课程规划仅含12项目与时间，按45分钟/课时完整26课时=19小时30分钟。
+
+### 自动化与兼容
+
+- 对照教学基线3e239f3：12个原SDK模块、183个公开def签名逐项比较，无删除/改变；兼容别名另经已有测试。不是把本地全部能力承诺为无线透传。
+- 完整scripts/test.ps1回归：全native/Core/模型/驱动/故障状态机通过，SDK373项/skip1（25.941秒）、配置20项（3.634秒）、编辑器6项（3.206秒）通过。后续SDK修复与40用例落盘后再次运行最终SDK：378项/skip1、25.295秒，通过。跳过项是未启用的旧学员quick实验，非音频/Program等教学核心漏跑。
+- 两次独立只读审查：transport及新46/47无阻断，transport6项实际执行；46真实SDK/生产native tone清理验证、no-run/缺pins/remote-servo边界均通过。父代理检查代码并补18真实SDK/native运行，修复FakeLed检查漏掉的cyan颜色名；普通LED支持的名字仍为red/green/blue/yellow/white/off，不静默扩展信号含义。
+- 本轮没有改变固件源码或USB报文格式；沿用先前已独立核对40份源码/4BIN、同BIN烧录verify的0.12.0-dev.1。未无故重编/重刷开发板。新工作树editable安装确认SDK0.13.0.dev2，原教学环境保持。
+
+### 实板回执与限制
+
+- COM4/5只读查询、双板RGB控制/资源保护及恢复、COM4本地文字/矩形/线/2×2 RGB565位图/320×240整屏图片、亮度恢复、网络时间、无线屏幕文字与0/3切换共14记录success=True。整屏图片240块、约4.935秒，仅为该次发送测量。COM4返回valid=True/source=ntp，不使用电脑时间冒充。恢复原连接灯颜色/亮度后，两板完整config及Program下载SHA、页面CRC/ID、peer/角色/指示参数与各阶段测试前一致。
+- 当前保存页仍160×128，正确返回CONFIG_INVALID；新40继续实时文字，不改页面包。14项回执不是新增图形/图片的人工光学验收；之前用户对ST7789竖0/横3的反馈保留原范围，所有协议physical_verified=False不变。
+- 音频引脚尚未提供且板上audio.configured=False，本轮收音/听感用46留待用户填写后实测；常规GPIO/ADC/PWM/舵机按用户要求留待47手测。真实云端AI/STT/TTS、本轮ESP-NOW、真实GUI/Turtle、电气/动作/实际断电未确认；对应软件流程已有自动化覆盖。恢复清数据仅在native故障注入中测试，不对用户现板执行清除。
+- 证据均位于忽略目录output：teaching-parity-regression.log、teaching-sdk-final.log、teaching-api-parity.json、teaching-hardware-check.json/log、teaching-status-check.log、teaching-native-example-review.json、teaching-example40-hardware.log、example40-red/green、existing-sdk-transport-red/green、teaching-audio-review.json等。首轮实板工具误用LED.set位置参数、随后误用不支持的cyan颜色名，原失败另存first/color-attempt，修正调用并恢复连接灯后最终14项通过，未掩盖失败为成功。
+
+最终静态核对：358条本地相对链接、97个Python文档代码块、46个portable文件AST通过；12项目/26课时的课时算术一致。40份固件源码仍与已编译sketch一致，4个BIN仍匹配manifest大小/SHA；无需为本轮电脑端改动重编。两原工作树保持干净，diff检查通过。
+
+Checkpoint：implementation→独立change-review→本轮验证完成。没有发布授权，不提交/上传/发布；新分支保留，下一项none。

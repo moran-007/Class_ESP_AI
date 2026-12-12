@@ -246,14 +246,22 @@ int main() {
   check(saved.led == std::array<int, 3>{{0, 4, 0}}, "saved indicator configuration loads independently after reboot");
 
   IndicatorHardware collision;
-  collision.state = R"({"state_version":1,"revision":1,"maintenance":false,"config":{"schema_version":1,"servos":[{"name":"student","pin":18,"min_angle":30,"max_angle":150,"min_pulse_us":500,"max_pulse_us":2500}]}})";
+  collision.state = R"({"state_version":1,"revision":1,"maintenance":false,"config":{"schema_version":1,"servos":[{"name":"student","pin":18,"min_angle":30,"max_angle":150,"min_pulse_us":500,"max_pulse_us":2500}],"display":{"panel":"st7735s_128x160","sck":18,"mosi":5,"cs":15,"dc":7,"rst":6,"backlight":16,"rotation":1,"invert":false,"brightness":60}}})";
   collision.indicator = R"({"mode":"gpio","pin":18})";
   const auto student_state = collision.state;
   ai_maker::DeviceCore preserved(collision); preserved.begin(); preserved.updateWirelessIndicator(true, false, 0);
-  check(collision.state == student_state && collision.modes[18] == ai_maker::PinMode::Unset &&
+  check(collision.state == student_state && collision.modes[18] == ai_maker::PinMode::Output &&
         call(preserved, "device.status")["data"]["maintenance"] == false &&
-        call(preserved, "wireless.status")["data"]["indicator"]["mode"] == "off" &&
-        call(preserved, "wireless.status")["data"]["indicator"]["error"] == "RESOURCE_CONFLICT",
-        "a saved wiring collision only disables the indicator and preserves student configuration");
+        call(preserved, "wireless.status")["data"]["indicator"]["mode"] == "gpio",
+        "unused saved definitions do not prevent the system indicator from claiming its GPIO");
+  call(preserved, "session.open");
+  check(call(preserved, "servo.move", R"({"device":"student","angle":90})")["code"] == "RESOURCE_CONFLICT" &&
+        call(preserved, "display.begin")["code"] == "RESOURCE_CONFLICT" &&
+        call(preserved, "servo.configure", R"({"name":"temporary","pin":18,"min_angle":30,"max_angle":150,"min_pulse_us":500,"max_pulse_us":2500})")["code"] == "RESOURCE_CONFLICT" &&
+        call(preserved, "display.configure", R"({"panel":"st7735s_128x160","sck":18,"mosi":5,"cs":15,"dc":7,"rst":6,"backlight":16,"rotation":1,"invert":false,"brightness":60})")["code"] == "RESOURCE_CONFLICT",
+        "lazy saved and temporary peripheral claims cannot take the system indicator GPIO");
+  check(collision.servo_writes == 0 && !collision.display_active && collision.state == student_state &&
+        call(preserved, "device.status")["data"]["display"]["claimed"] == false,
+        "rejected requests preserve saved definitions and do not publish ownership or drive outputs");
   std::cout << "Wireless indicator: strict config, persistence, RGB/GPIO lifecycle, resource arbitration and program preflight passed\n";
 }

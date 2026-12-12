@@ -1,5 +1,9 @@
 # 双板无线协议（ESP-NOW v1 / LAN v2，开发分支）
 
+会话引脚同步后，远端begin/pages.show可按已保存定义申请屏幕；未使用历史定义不占GPIO。新display.configure/servo.configure/display.unconfigure及config.apply不加入无线白名单，仍需本地USB。实际申请受GPIO/音频/其他外设和连接灯专用资源约束；帧/认证/超时/角色/事件不变。版本与验证见[同步说明](../docs/主分支引脚规则同步.md)。
+
+当前统一固件0.12.0-dev.1 / SDK0.13.0.dev1在同BIN软件角色与双向通信基础上新增[远端运行时屏幕方向](#wireless-runtime-rotation)。帧版本保持ESP-NOW v1 / LAN v2；下文旧编译角色与dev.0验证为历史边界，当前行为以下方统一固件扩展为准。
+
 用途：两块相同 ESP32-S3-WROOM-1 N16R8 之间的一主一从实验。主机通过 USB 接电脑，主从选择 ESP-NOW 或同一路由器局域网 UDP。SDK 0.12.0.dev3 增加运行态屏幕，当前固件 0.11.0-dev.6 使用 LAN v2；不改变原 USB v1 协议和普通引脚信号含义。每板只配置一个 peer，未实现多主仲裁、mesh、自动发现或自动切换传输。
 
 ## 角色、配置与身份
@@ -114,3 +118,18 @@ wireless.status增加peer_connected、peer_last_seen_ms（距最近确认的年�
 ### dev.6指示灯自选颜色（不改变空中帧）
 
 wireless.indicator.configure的RGB args可选connected_color/traffic_color，各为严格三键对象{red,green,blue}，每通道整数0～32且非bool；off/gpio拒绝这些字段。缺省按brightness生成原绿/蓝；显式RGB为绝对通道，不乘brightness。持久化归一化保存两色，记录上限256字节，旧仅brightness记录保持兼容。status.indicator的RGB模式返回两组实际通道对象；新增capability wireless_indicator_colors。Probe/ProbeAck、应用白名单、总等待期限、资源专用及维护/失败合同均不变。
+
+
+## 统一固件0.12.0-dev.0扩展
+
+主从改为同BIN运行时NVS role=off/master/slave；无角色旧记录保留配对但inactive。非off双方均接受/发送请求，TX响应与RX请求的序号/nonce/assembler/replay/cache独立；交换期间也处理对方请求。新增Event=7：非空、最多512字节，目标当前接收方nonce，独立事件序号/重组/去重，不响应/转发Event。payload为name/data，data紧凑JSON对象最多384字节，接收队列8、满丢最旧、每次读取1～4；sent仅未确认发送。link.connected为互通边沿主动上报。Probe认证/4秒策略与应用1000/1800ms总截止保持。新本地USB角色/应用/事件操作不加入无线远程白名单，详见[分布式说明](../docs/分布式控制.md)。
+
+<a id="wireless-runtime-rotation"></a>
+
+## 统一固件0.12.0-dev.1远端屏幕方向
+
+在原8个运行态屏幕操作之外，白名单新增 `display.rotation`，args严格为 `{"rotation":0}`（0～3整数、非bool）。SDK远端调用 `node.display.rotation(value)` 要求双方 `display_rotation=true` 且原 `wireless_display=true`；旧端缺能力时在发送旋转请求前拒绝。先begin；与本地相同的会话、维护、资源保护和 `INVALID_ARGUMENT/HARDWARE_ERROR` 等内层错误继续有效。
+
+成功内层data包含 `state="commanded", physical_verified=false, rotation, width, height, cleared=true`。仅当前控制器原地旋转并清黑屏，不重复冷初始化，因此本操作总exchange预算仍1000ms；`display.begin`仍1800ms，不改变帧/HMAC/分片/Probe/事件/配对或角色，不自动重发。ST7789 240×320配置的0/2为240×320、1/3为320×240；通用支持的ST7735S仍为0/2 128×160、1/3 160×128。逻辑尺寸来自保存profile，不能用于自动识别面板；当前COM4型号由用户说明为ST7789 240×320 7针。实物朝向0竖屏、3横屏获用户确认，1虽横屏但相反朝向，physical_verified仍false。
+
+状态 `display.rotation` 为当前有效方向、`configured_rotation` 为保存方向，width/height按有效方向计算；inactive时恢复保存方向。仅RAM，不写NVS、接线、保存页或Program；成功release、再次begin、关闭/租约到期清运行方向。旋转清当前页标识及RAM覆盖，不改页面CRC；尺寸不符show返回 `CONFIG_INVALID`，不自动重排或缩放。旧160×128页面和Program仍保留原字节/策略，自带旧映射未改，不能直接当作ST7789新尺寸模板。[44交互例程](../examples/portable/44_wireless_screen_interactive.py)的 `/p`、`/l` 分别使用可改常量0/3，`/r0`～`/r3`保持原始值；本地另行保存配置方向3，未改变运行态rotation不持久化的协议。实现、自动化、目标编译、实板回执和人工确认见[验证记录](../docs/verification.md)。

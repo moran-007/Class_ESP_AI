@@ -35,6 +35,7 @@ class WirelessHardware : public FakeHardware {
     if (!writable) return false;
     stored = profile; return true;
   }
+  std::string loadWirelessProfile() override { return stored; }
   bool wirelessExchange(const std::string& request, std::string& response, std::string& error) override {
     ++sends;
     if (!connected) { error = "WIRELESS_TIMEOUT"; return false; }
@@ -76,6 +77,9 @@ int main() {
   ai_maker::DeviceCore legacy(legacy_hw); legacy.begin();
   check(call(legacy, "device.info")["data"]["capabilities"]["wireless_bridge"] == false,
         "standalone must advertise no wireless capability");
+  const auto legacy_info = call(legacy, "device.info");
+  for (const auto* capability : {"wireless_unified", "wireless_runtime_role", "wireless_bidirectional", "wireless_events"})
+    check(legacy_info["data"]["capabilities"][capability] == false, "wireless capabilities depend on hardware availability");
   check(call(legacy, "wireless.status", "{}", "")["code"] == "UNSUPPORTED_CAPABILITY",
         "legacy status must explicitly reject unavailable wireless");
   ScreenHardware remote_hw;
@@ -98,6 +102,7 @@ int main() {
   check(call(remote, "pages.upload.commit", upload_args.c_str(), "setup")["ok"] == true, "commit fixture pages locally");
   call(remote, "maintenance.exit", "{}", "setup"); call(remote, "session.close", "{}", "setup");
   WirelessHardware master_hw; master_hw.remote = &remote;
+  master_hw.stored = R"({"role":"master","mode":"off"})";
   ai_maker::DeviceCore master(master_hw); master.begin();
   check(call(master, "device.info")["data"]["capabilities"]["wireless_bridge"] == true,
         "master capability");
@@ -133,6 +138,17 @@ int main() {
         "remote Unicode text remains commanded and physically unverified");
   const auto saved_slots = remote_hw.page_slots;
   const auto saved_state = remote_hw.state;
+  auto turned = remoteCall(master, "display.rotation", R"({"rotation":0})");
+  check(turned["data"]["response"]["ok"] == true && turned["data"]["response"]["data"]["rotation"] == 0 &&
+        turned["data"]["response"]["data"]["width"] == 128 && turned["data"]["response"]["data"]["height"] == 160 &&
+        turned["data"]["response"]["data"]["physical_verified"] == false && remote_hw.display.rotation == 0 &&
+        master_hw.display_rotations == 0, "wireless rotation reaches only slave runtime display");
+  check(remoteCall(master, "pages.show", R"({"id":"home"})")["data"]["response"]["code"] == "CONFIG_INVALID",
+        "remote landscape page cannot render on portrait canvas");
+  check(remoteCall(master, "display.rotation", R"({"rotation":true})")["data"]["response"]["code"] == "INVALID_ARGUMENT",
+        "remote rotation preserves strict integer validation");
+  check(remoteCall(master, "display.rotation", R"({"rotation":1})")["data"]["response"]["ok"] == true,
+        "remote runtime display can return to landscape");
   check(remoteCall(master, "pages.info")["data"]["response"]["data"]["saved"] == true, "remote saved page info");
   check(remoteCall(master, "pages.show", R"({"id":"home"})")["data"]["response"]["data"]["id"] == "home", "remote page switch");
   check(remoteCall(master, "pages.text", R"({"id":"message","text":"wireless text"})")["data"]["response"]["ok"] == true &&
@@ -182,12 +198,15 @@ int main() {
   remoteCall(master, "session.open");
   remoteCall(master, "led.set", R"({"red":0,"green":0,"blue":5})");
   remoteCall(master, "display.begin");
+  remoteCall(master, "display.rotation", R"({"rotation":0})");
   remoteCall(master, "gpio.setup", R"({"pin":12,"mode":"output"})");
   remoteCall(master, "gpio.write", R"({"pin":12,"value":1})");
   remote.tick(6000);
   check(remote_hw.modes[12] == ai_maker::PinMode::Unset, "slave releases output without stop packet on expiry");
   check(remote_hw.led == std::array<int, 3>{{0, 0, 0}}, "slave extinguishes RGB without stop packet on expiry");
   check(!remote_hw.display_active, "slave releases remote screen on lease expiry");
+  check(call(remote, "device.status")["data"]["display"]["rotation"] == 1,
+        "wireless lease expiry clears runtime orientation");
   master_hw.connected = false;
   const int before_timeout = master_hw.sends;
   check(remoteCall(master, "gpio.write", R"({"pin":12,"value":0})")["code"] == "WIRELESS_TIMEOUT" &&
@@ -197,6 +216,8 @@ int main() {
   master_hw.malformed = false; master_hw.oversized = true;
   check(remoteCall(master, "device.info")["code"] == "RESPONSE_TOO_LARGE", "nested USB response stays bounded");
   master_hw.oversized = false; master_hw.role = "slave";
-  check(remoteCall(master, "device.info")["code"] == "UNSUPPORTED_CAPABILITY", "slave cannot forward recursively");
+  check(remoteCall(master, "device.info")["data"]["response"]["ok"] == true, "slave can initiate wireless identity requests");
+  master_hw.role = "off";
+  check(remoteCall(master, "device.info")["code"] == "WIRELESS_NOT_READY", "off role cannot forward requests");
   std::cout << "Wireless core: capability, pairing, real dual-core IO, ownership, lease and no-retry passed\n";
 }

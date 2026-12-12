@@ -213,12 +213,28 @@ void testPresenceFrames() {
     }
   }
 }
+
+void testEventFrames() {
+  using namespace ai_maker;
+  std::string error;
+  std::vector<WirelessDatagram> packets;
+  const auto event = static_cast<WirelessFrameType>(7);
+  for (size_t chunk : {kWirelessPayloadBytes, kWirelessLanPayloadBytes}) {
+    check(encodeWirelessMessage(event, 17, 23, 1, std::string(512, 'x'), packets, error, chunk),
+          "event type 7 accepts bounded nonempty application data");
+    check(decode(packets[0], chunk).type == event, "event wire type remains 7");
+    check(!encodeWirelessMessage(event, 17, 23, 1, "", packets, error, chunk), "empty event refused");
+    check(!encodeWirelessMessage(event, 17, 23, 1, std::string(513, 'x'), packets, error, chunk), "oversized event refused");
+    check(!encodeWirelessMessage(event, 17, 0, 1, "{}", packets, error, chunk), "event requires target epoch");
+  }
+}
 }
 
 int main() {
   using namespace ai_maker;
   testLanFrames();
   testPresenceFrames();
+  testEventFrames();
   std::string error, complete;
   std::vector<WirelessDatagram> packets;
   const std::string message(4096, 'x');
@@ -380,7 +396,15 @@ int main() {
   input["key"] = "00112233445566778899aabbccddeeff"; input["channel"] = 14;
   check(!parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "invalid channel rejected");
   input["channel"] = 6; input["mode"] = "off";
-  check(!parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "off is represented by absent record only");
+  check(parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "off preserves valid paired settings");
+  input.clear(); input["mode"] = "off"; input["role"] = "master";
+  check(parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "minimal off role profile is valid");
+  input["role"] = "disabled";
+  check(!parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "unknown software role rejected");
+  input["role"] = nullptr;
+  check(!parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "explicit null role rejected");
+  input["role"] = "slave"; input["mode"] = "lan";
+  check(!parseWirelessProfile(input.as<JsonObjectConst>(), profile, error), "active carrier still requires peer and key");
   check(wirelessAllowedOperation("gpio.write") && wirelessAllowedOperation("session.close") &&
         !wirelessAllowedOperation("device.restore_defaults") && !wirelessAllowedOperation("config.apply") &&
         !wirelessAllowedOperation("servo.move"), "ordinary pin operation whitelist");

@@ -4,13 +4,73 @@
 
 电脑端公开入口包括 `open_labs`、`open_lab`、`copy_examples`、`ImageTrainer`、`Vision`、`recognize_image`、`recognize_gesture` 和模型校验/准备函数。用途、参数、返回值、错误、限制和短例见[训练接口](可视化训练与统一SDK.md)、[识别接口](Python识别函数.md)与[硬件协同接口](AI实验与硬件协同.md)。
 
+## SD 测试文件 API 与媒体显示（本次未发布扩展）
+
+同时需要本轮源码SDK与固件 `sd_files=true`。默认GPIO为 `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`，固定4位、20MHz；TFT为 `SCLK10/MOSI11/RST7/DC21/CS14/BL6`，面板ST7789 240×320、rotation=1。完整最短代码见 [开发指南](开发指南.md#sd-文件写入与媒体显示本次未发布扩展)，逐板接线及复用边界见 [引脚说明](PCB引脚占用与复用说明.md)。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.sd.mount(*, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000)` | 参数规则同probe；成功后保持文件系统挂载和引脚声明，返回SD状态报告，检查 `filesystem_mounted`，不是用probe的首扇区 `read_ok` 代替挂载判断。失败不格式化。 |
+| `robot.sd.create_test_directory(name=None)` | 新建 `/ai_maker_test/<name>`，返回 `{"path":目录路径}`；省略名称由SDK生成32位UUID十六进制名称，显式名称为16～32个小写十六进制字符；已存在即拒绝。本会话只向自己新建的目录写文件。 |
+| `robot.sd.write_bytes(path, data)` | data为bytes，最多1MiB；只接受本会话新目录内合法ASCII文件名，以独占新建方式创建，不覆盖。最多768字节/块有序上传，提交验证长度与CRC32；返回 `path/bytes/size/crc32` 字典。 |
+| `robot.sd.write_text(path, text)` | 将str按UTF-8编码，不加BOM、不转换换行；其余同write_bytes，返回同结构。字节上限不是字符数上限。 |
+| `robot.sd.read_bytes(path)` | 读取合法测试命名空间路径，返回字节内容；不开放任意整卡路径。 |
+| `robot.sd.read_text(path)` | 读取并按UTF-8解码，返回文字；文件名仍用ASCII，内容可用中文。 |
+| `robot.sd.list_files(directory)` | 列出合法测试命名空间目录，返回 `[{"name":名称,"size":字节数,"directory":bool}, ...]`，分页每次8项、总上限256项；读取旧测试目录不授予对其写入权限。 |
+| `robot.sd.abort_upload()` | 关闭尚未提交的上传并保留部分文件，不删除；返回 `path/bytes/size`。没有活动上传时为 `path=""/bytes=0/size=0`。 |
+| `robot.sd.status()` / `release()` | status仍为无GPIO副作用的缓存查询；挂载时 `filesystem_mounted=True`，probe结束及卸载成功为False。release需要控制会话，成功卸载/清理，失败保留软件声明。 |
+
+文件路径限定 `/ai_maker_test/<name>/<filename>`；filename为1～64个ASCII字符，首字符为字母或数字，后续仅字母、数字、下划线、点和横线，禁止 `..`、多层子目录和其他整卡路径。文件操作都要求当前控制会话；只有status允许只读Robot。上传失败会abort关闭句柄并保留部分文件，不删除、不自动重发；再次执行使用新目录和新文件名。无能力/参数/回执问题分别抛 `UnsupportedCapability`、`ValueError`、`ProtocolError`；板端会话、路径、已存在文件、读写、长度/CRC32及清理错误通过 `DeviceError`报告，原文件不被覆盖。
+
+同一次挂载最多创建8个新目录，读取/列表文件上限为1MiB，目录列表总上限256项。挂载状态下 `filesystem_mounted=True/pins_claimed=True/cleanup_ok=True`可以同时成立：cleanup_ok表示没有清理故障，不表示已释放。`read_text()`使用严格UTF-8，非法编码抛 `UnicodeDecodeError`。常见板端错误为 `SD_NOT_MOUNTED`、`NO_CARD`、`FILE_EXISTS`、`FILE_NOT_FOUND`、`SD_DIRECTORY_LIMIT`、`SD_UPLOAD_ACTIVE/SD_UPLOAD_REQUIRED`、`SD_OFFSET_MISMATCH`、`SD_SIZE_MISMATCH`、`SD_CRC_MISMATCH`、`SD_IO_ERROR`；挂载阶段另可能报告 `SD_MOUNT_FAILED`，具体状态见SD报告error。
+
+文件操作/清理通过CD首次观察到拔卡后锁存 `NO_CARD`，卡重新插入也拒绝继续旧挂载；先成功 `release()`再 `mount()`建立新的SD挂载生命周期，旧目录不会因此恢复写授权。文件系统、主机、GPIO分阶段清理，失败保留owner，清理重试不复用已消费的旧卡上下文；release同步耗时同样补偿租约。此机制不保证识别未被观察到的瞬间拔插，不保证热插拔无损或掉电恢复；异常时可能留部分文件，不自动删除或重发。status是缓存，不能用其旧报告证明卡当前仍在槽内。
+
+示例 [31_sd_media.py](../examples/portable/31_sd_media.py) 与 [06_sd_media.py](../tests/hardware/06_sd_media.py)在卡中保存BMP/TXT/WAV，读回SHA256比较后，通过电脑解码和现有 `display.bitmap/text` 显示图片、中文文字、音频名称/大小/时长；不依赖Pillow，不进行Codec声音播放，也不是脱机媒体执行。数据保留在新测试目录。没有删除/格式化/1位或SPI切换/任意GPIO复用/固化SD指令。软件实现、自动化、目标编译、板端与人工显示分开记录，结果以各分支记录为准，见 [验证记录](verification.md)；`physical_verified=False`保留。
+
+媒体演示辅助函数位于 `ai_robot.sd_media`，直接导入模块不会连接设备或写卡：
+
+| 辅助函数 | 参数、返回与限制 |
+|---|---|
+| `test_assets()` | 无参数，返回 `{文件名:bytes}`：64×48彩色 `test.bmp`、中文UTF-8 `notice.txt`、0.4秒/16000Hz/单声道PCM16 `tone.wav`，内容在内存生成，不保存本机素材。 |
+| `decode_test_bmp(payload)` | payload为bytes，返回 `(width,height,RGB565大端字节)`。只接受宽高1～320、24位无压缩、40字节DIB且没有调色板的正高度BMP，并校验长度与行填充；不支持JPEG/PNG或任意BMP变种，非法输入抛ValueError。 |
+| `run_media_test(robot, *, sd_pins=None, display_pins=None, hold_seconds=3)` | 使用已连接Robot；默认参数为当前PCB完整SD/TFT接线，建议换板时显式传完整字典。hold_seconds为0～60的有限秒数。需sd_files、display_bitmap、session_pin_claims能力；执行新目录写卡、读回SHA256、列表、图片/文字/音频元数据显示，最后卸载SD和停止屏幕驱动。返回含passed、directory、files、listing、audio、display及清理回执的报告；失败抛异常，保留测试资产，不返回虚假passed。屏幕声明由会话退出继续清理，不调用会写NVS的display.unconfigure。 |
+
+辅助函数的 `passed=True`只表示上述软件检查与驱动命令完成，`display.state="commanded"/physical_verified=False`保持原义；WAV元数据的 `playback_performed=False`表示没有声音播放。屏幕显示后默认等待3秒再清理，实际画面需人工确认。
+
+<!-- sd-integration:api:begin -->
+## SDMMC 只读探测 API（本次未发布扩展）
+
+需要本次源码 SDK 及声明 `sd_probe=true` 的教学固件。当前 PCB 以参考项目 `hardware_pins.h` 为准：SD 四位 `CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5`；屏幕使用 `SCLK10/MOSI11/RST7/DC21/CS14/BL6`。完整接线及最短程序见 [SD指南](开发指南.md#sd-卡只读探测本次未发布扩展) 和 [PCB测试配置](SD卡测试与接线.md)。
+
+| 接口 | 参数、返回与行为 |
+|---|---|
+| `robot.sd.probe(*, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000)` | 控制会话内单次探测；六根总线 GPIO 须为互异、有效且非保留的整数，CD同样互异，实际未接检测时才允许 `cd=-1`；频率为整数400～20000kHz，固定四位。卡检测低有效；卡初始化后用DMA内存读第0扇区、算CRC32并释放引脚；返回下述报告，不写卡、不挂载文件系统、不保存配置。 |
+| `robot.sd.status()` | 无参数；读取上次缓存报告，不刷新CD或操作GPIO，可用于只读Robot。 |
+| `robot.sd.release()` | 无参数；控制会话内重试释放SDMMC和遗留GPIO，成功返回更新报告；失败抛 `DeviceError(code="HARDWARE_ERROR")`并保留故障占用，可查询status，不能复用相关引脚。 |
+
+三者返回字典：`tested:bool`、`present:bool|None`、`initialized/read_ok/cleanup_ok/pins_claimed:bool`、`card_type`、`capacity_bytes:uint64`、`sector_size:uint32`、`sector0_crc32:uint32`、`error:str`、`pins`、`frequency_khz`、`bus_width=4`、`filesystem_mounted:bool`、`physical_verified=False`。probe结果的 `filesystem_mounted=False`，本轮文件扩展的挂载状态可为True，卸载成功为False。容量指物理卡，不能当成FAT可用空间；CRC32未与已知值比较时不能当成整卡内容验收。无卡或底层读失败通过报告的 `error` 表示，必须 `read_ok and cleanup_ok` 才算本次自动探测通过。
+
+缺能力抛 `UnsupportedCapability`；SDK非法参数抛 `ValueError`；无效回执抛 `ProtocolError`；板端非法参数、会话、维护或占用问题返回 `DeviceError`，冲突不改已有配置。报告故障码为 `NO_CARD/SD_HOST_FAILED/SD_SLOT_FAILED/SD_INIT_FAILED/DMA_ALLOCATION_FAILED/SD_READ_FAILED/SD_CLEANUP_FAILED`。同步探测可能持续数秒，示例的 `timeout=15`只是SDK等待上限，IDF同步调用没有本项目统一总deadline。超时不表示取消，板端可能仍在执行；status是缓存，旧报告不能证明本轮完成或未执行，动作不自动重试。只读连接不能执行probe/release，动作录制及保存Program也不包含SD指令。
+
+可复制程序：[30_sd_probe.py](../examples/portable/30_sd_probe.py)；命令行硬件检查：[05_sd.py](../tests/hardware/05_sd.py)。上一轮probe-only固件的 `sd_files=false` 不提供文件接口，本轮 `sd_files=true`另见上节；probe本身保持只读。格式化和热插拔服务仍未提供。探测的实现、自动化检查与实物确认分别见 [验证记录](verification.md#sdmmc-只读探测本次未发布扩展)，历史只读结果不推广为本轮写卡或显示通过。
+<!-- sd-integration:api:end -->
+
+本轮SDK0.13.0.dev3/统一固件0.12.0-dev.2接入主分支session_pin_claims；config为保存定义，session_config为当前映射，set不写NVS，configure显式保存。对应函数节已同步；来源、两分支差异、claimed字段及降级限制见[同步说明](主分支引脚规则同步.md)。下方dev2及更早说明为历史记录。
+
+SDK0.13.0.dev2只修正电脑端串口边界，统一固件仍0.12.0-dev.1。`ai_robot.transport.SerialTransport.read(size, timeout)`的size须为非负整数且非bool：0返回 `b""`，不消费数据、不更改串口timeout；负数或非法类型在IO前抛 `ValueError`；正长度保持原分片/超时处理，无新协议字段。
+
+01信息例程现为只读；18只有 `--wifi` 才配网并隐藏输入密码；40默认复用当前配对，页面尺寸不匹配时继续直接文字。新增[45状态查询](../examples/portable/45_teaching_status_check.py)、[46音频手测](../examples/portable/46_teaching_audio_check.py)、[47引脚手测](../examples/portable/47_teaching_pin_check.py)，46/47先填顶部实际接线再加 `--run`。教学完整范围、运行命令、参数/错误/清理与验证限制见[功能对标](教学功能对标与测试.md)。
+
+当前分布式分支使用 **SDK0.13.0.dev3 / 统一固件0.12.0-dev.2**，新增[运行时屏幕方向](#runtime-display-rotation-api)。同款板使用同一个BIN，角色由软件设置；新接口、迁移和已完成的COM4/5通信/切换验证见[分布式SDK接口](分布式控制.md)。下面保留旧教学/多设备版本的兼容记录，不作为本轮角色固件选择。
+
 多设备分支最新SDK `0.12.0.dev3` / 两板固件 `0.11.0-dev.4` 新增受限远端屏幕与页面运行时接口，见[屏幕API](#wireless-screen-api)。`NOW/ip1～ip16/配对码/配对/从机` 编号简写、`node.led`及既有 `robot.wireless` API继续保留，见[编号简写](#wireless-shortcuts-api)、[无线主从 API](#19-robotwireless无线主从常规引脚)及[直接测试入口](../tests/wireless/README.md)。教学 `main` 保持原样。
 
 本地SDK0.11.0 / 固件0.10.0新增：`program.start(interactive=True)`、`program.show_page(id)`、`program.set_page_text(page_id,index,text)`、页面`display.clock(...)`及`robot.clock.configure/status/sync`。完整参数、错误、清理规则和[综合联动示例](../examples/portable/28_ai_pages_clock.py)见[开发指南](开发指南.md#ai页面计时与网络时间联动)。交互标志与文字覆盖只在RAM，时钟/Wi-Fi设置持久保存。普通start保持旧行为，AI仍由电脑调用。
 
-最新本地修订为SDK0.10.1 / 教学固件0.9.1，新增 `Robot.restore_defaults(keep_wifi=False, boot_original=False)`。默认清课程数据和Wi-Fi、安排重启当前固件；成功返回四个布尔字段并本地关闭连接。`keep_wifi=True`保留网络；`boot_original=True`需要预装并验证原教学还原镜像。调用、参数、异常、重启后连接及回工作固件步骤见[开发指南](开发指南.md#restore-defaults)和[本地恢复](教学固件本地恢复.md)。
+历史SDK0.10.1 / 教学固件0.9.1新增 `Robot.restore_defaults(keep_wifi=False, boot_original=False)`。默认清课程数据和Wi-Fi、安排重启当前固件；成功返回四个布尔字段并本地关闭连接。`keep_wifi=True`保留网络；`boot_original=True`需要预装并验证原教学还原镜像。调用、参数、异常、重启后连接及回工作固件步骤见[开发指南](开发指南.md#restore-defaults)和[本地恢复](教学固件本地恢复.md)。
 
-当前本地开发固件 0.9.0、源码 SDK 0.10.0，导入名 `ai_robot`，USB 协议 v1。公开 SDK 仍可下载旧版 [0.9.0](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0)。新固化页面需要 `standalone_page_program=true`；完整示例见 [开发指南](开发指南.md#program-pages)，本地安装与回退见 [教学固件恢复](教学固件本地恢复.md)。
+历史固件0.9.0 / SDK0.10.0引入固化页面；导入名仍为 `ai_robot`、USB协议仍v1。公开旧版[0.9.0](https://github.com/moran-007/Class_ESP_AI/releases/tag/v0.9.0)保留。固化页面需要 `standalone_page_program=true`；完整示例见[开发指南](开发指南.md#program-pages)，本地安装与回退见[教学固件恢复](教学固件本地恢复.md)。
 
 ## 固化页面与后台变量
 
@@ -85,7 +145,9 @@ with Robot(port="COM5") as robot:
 
 不强制with，等价管理方式是创建Robot后用try/finally执行close。COM5改为当前电脑实际端口；AUTO只接受唯一USB候选，不扫描探测全部串口。`Robot("COM5")`不是正确缩写，因为第一个位置参数是connection。
 
-**组合顺序：audio/display/servo.set → robot.start → digital/analog/pwm.set → 动作。** 前三种set配置映射并保持维护；后三种set立即设置GPIO模式，不能放在维护状态下执行。多外设共用一个Robot，不为同一COM口各建一个连接。配置映射时会停止已有运行输出，所有set不构成跨外设原子事务。
+**本分支SDK0.13.0.dev3 / 统一固件0.12.0-dev.2的 `session_pin_claims=true`：每个控制会话从空外设声明开始。** `display.set/servo.set/audio.set`只申请本次使用的引脚，不因历史接线定义占脚；冲突先返回 `RESOURCE_CONFLICT`，保留原输出，单次配置不停止无关GPIO。屏幕/舵机set只写RAM，兼容configure额外保存明确目标的参数，两者都保持原维护状态。系统保留脚、ADC能力和PWM通道限制继续保留。
+
+推荐顺序仍为 **audio/display/servo.set → robot.start → digital/analog/pwm.set → 动作**；新固件也可先设置普通GPIO，再添加无冲突外设。`start()`必要时退出维护并初始化屏幕/音频，不移动舵机。旧固件没有此能力，SDK沿用先配置映射并保持维护的旧流程，所有外设set仍须放在start前。多外设共用一个Robot。完整示例：[48_session_pins.py](../examples/portable/48_session_pins.py)。
 
 ```python
 from ai_robot import Robot
@@ -148,9 +210,9 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 
 | 接口 | 参数及含义 |
 |---|---|
-| `servo.set(pin, *, name="test", min_angle=30, max_angle=150, min_pulse_us=1000, max_pulse_us=2000)` | SG90课堂短配置；同名替换、其他名保留；保存映射并保持维护，不移动 |
-| `servo.configure(name, pin, *, min_angle=30, max_angle=150, min_pulse_us=500, max_pulse_us=2500)` | 原接口；注意默认脉宽与set不同；校准须按实际型号 |
-| `servo.move(device, angle)` | 逻辑名和整数角度；角度在该项允许范围内；返回commanded，不提供位置反馈 |
+| `servo.set(pin, *, name="test", min_angle=30, max_angle=150, min_pulse_us=1000, max_pulse_us=2000)` | SG90课堂短配置；新固件声明本会话映射，只写RAM，先检查冲突、不移动、不改变维护状态；同名替换、其他当前声明保留 |
+| `servo.configure(name, pin, *, min_angle=30, max_angle=150, min_pulse_us=500, max_pulse_us=2500)` | 兼容接口；新固件声明本次映射并额外保存该名称参数，保持原维护状态；旧固件保存后保持维护；默认脉宽与set不同 |
+| `servo.move(device, angle)` | 逻辑名和整数角度；未声明但存在持久定义的名称在显式move时按需申请，先查冲突；角度在允许范围内；返回commanded，不提供位置反馈 |
 | `servo.release(device)` | 撤销该舵机PWM，保留映射，不切断电源、不保证回90° |
 | `led.color(name, brightness=16)` | red/green/blue/yellow/white/off；brightness整数0～32 |
 | `led.set(*, red=0, green=0, blue=0)` | 每通道整数0～32，按安全课堂亮度限幅；不是0～255 |
@@ -164,10 +226,10 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 
 | 接口 | 参数/行为 |
 |---|---|
-| `display.set(sck=None, mosi=None, cs=None, dc=None, rst=None, backlight=None, *, panel="st7789_240x320", rotation=1, invert=None, brightness=None, fps=None, **labels)` | 前六参数也可按位置传；别名大小写无关；保存屏幕映射并保持维护，随后start |
-| `display.configure(panel="st7789_240x320", *, sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1, rotation=1, invert=None, brightness=None)` | 原明确配置；保留舵机映射，保持维护；之后exit+begin或采用set/start流程 |
-| `display.unconfigure()` | 删除屏幕映射、保留舵机，保持维护；不是仅熄屏 |
-| `display.begin()` | 明确初始化SPI及屏幕，清黑屏；非维护且已配置 |
+| `display.set(sck=None, mosi=None, cs=None, dc=None, rst=None, backlight=None, *, panel="st7789_240x320", rotation=1, invert=None, brightness=None, fps=None, **labels)` | 前六参数也可按位置传、别名大小写无关；新固件只在本会话声明屏幕，保持原维护状态，随后start初始化 |
+| `display.configure(panel="st7789_240x320", *, sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1, rotation=1, invert=None, brightness=None)` | 兼容明确配置；新固件先查冲突、声明并保存屏幕参数，保持原维护状态，随后显式begin；旧固件保存后保持维护 |
+| `display.unconfigure()` | 新固件删除当前声明和持久屏幕定义，保留舵机，不改变维护、不停无关输出；旧固件在维护中删除 |
+| `display.begin()` | 非维护时明确初始化SPI及屏幕、清黑屏；新会话未声明时按持久定义申请，冲突先报RESOURCE_CONFLICT |
 | `display.fill(color="black")` / `clear(color="black")` | 清/填整屏；需已begin |
 | `display.text(text, x=0, y=0, color="white")` | 1～192个UTF8字节，允许换行，不接受其他控制字符 |
 | `display.rect(x, y, width, height, color="white", filled=False)` | 完整在屏内，宽高正数，filled为布尔 |
@@ -205,7 +267,7 @@ fps为1～60整数或None，只限制PC display.image的帧开始上限，不设
 
 | 接口 | 参数/返回/前提 |
 |---|---|
-| `audio.set(bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel="left", volume=20)` | 可位置/命名参数；-1禁用din/dout/sd，至少一数据方向。麦克风单独用dout=-1、sd=-1。volume0～100仅影响播放；保存会话映射并保持维护 |
+| `audio.set(bclk=42, ws=41, din=21, dout=40, sd=39, *, mic_channel="left", volume=20)` | 可位置/命名参数；-1禁用din/dout/sd，至少一数据方向。麦克风单独用dout=-1、sd=-1。volume0～100仅影响播放；新固件原子声明会话映射并保持原维护状态，旧固件仍保持维护 |
 | `audio.info()` | 配置、active、driver_ok、cleanup_required、录放标志、计数、PCM元数据 |
 | `audio.begin()` | 初始化I²S时钟，默认静音，不录放；通常由start调用；返回started等状态 |
 | `audio.record(seconds=3)` | 有限正秒数≤30，按采样数取整，返回AudioClip；错误会尽力stop并保留原异常，不自动重读块 |
@@ -261,10 +323,10 @@ remote = load_audio_url("http://127.0.0.1:8000/recording.wav")
 |---|---|
 | `maintenance.enter()` | 停止输出，保存维护标记；成功确认后才断电换线 |
 | `maintenance.exit()` | 保存退出维护；不自动移动舵机或开始音频 |
-| `config.get()` | 返回revision及config：schema_version、servos、可选display；音频会话映射在audio.info里 |
-| `config.apply(config, *, expected_revision)` | 维护中按最新revision保存；拒绝未知字段、重复/系统脚/跨设备冲突；失败保留旧有效映射 |
+| `config.get()` | 返回revision及持久config：schema_version、servos、可选display；新固件另有当前session_config，音频映射在audio.info里；历史定义不代表当前占用 |
+| `config.apply(config, *, expected_revision)` | 维护中按最新revision保存并明确声明完整批量配置；拒绝未知字段、重复/系统脚/整组冲突；失败保留旧有效映射 |
 
-物理换线：enter确认 → 断电 → 换线改代码 → 上电 → 配置 → start/exit → 显式测试。删除舵机映射需要修改servos列表，不是release；多个映射应保留不相关项。新配置会停当前输出，不应在动作循环中每帧set。
+物理换线：enter确认 → 断电 → 换线改代码 → 上电 → 配置 → start/exit → 显式测试。删除持久舵机定义仍需修改servos列表，release只停止本会话信号。新固件set是先检查冲突的单设备声明，不停止无关输出；旧固件set及显式完整config.apply保留原维护流程。关闭会话释放临时声明，保存参数仍在；清理失败保留故障owner待重试。
 
 ## 10. 包内Turtle和绘图工具
 
@@ -419,7 +481,7 @@ save/enable/disable/clear任何一步失败都不自动重试，也不自动假�
 
 | 接口 | 参数、返回与作用 |
 |---|---|
-| `robot.program.begin()` | None；检查固化能力、非维护/程序未运行，快照当前屏幕和舵机config，开始新轮并作废旧隐式save快照；不改NVS |
+| `robot.program.begin()` | None；检查固化能力、非维护/程序未运行，快照当前屏幕和舵机映射；新能力下取session_config，旧固件取config；开始新轮并作废旧隐式save快照，不改NVS |
 | `robot.program.end()` | 返回独立Program，另保留独立隐式save快照；不保存、不停止屏幕预览。无begin、空录制、wait未完成、录制失败时拒绝 |
 | `robot.program.cancel()` | None；丢弃录制及隐式save快照，不撤销实际动作，不删除板端保存程序 |
 | `robot.program.save(loop=True, autostart=True)` | SDK0.6.1可省略Program，保存最近成功end快照；显式save(Program)兼容 |
@@ -671,3 +733,25 @@ SDK将显式颜色编码为JSON对象 `{red,green,blue}`（三个键必需、0�
 
 
 自选色已实现并通过全native、SDK343项/跳过1项、三角色编译及源码/产物核对，交叉只读审查无阻断。COM5主/COM4从已烧dev.6；自选黄/紫颜色、交互、重启保持与原内容保留均有回执，用户确认“黄灯常亮、交互紫闪正常”。当前恢复绿/蓝；GPIO电气、ESP-NOW和实际断电仍未验，详见验证表。
+
+
+## 20. 统一固件、运行时角色与事件（SDK0.13.0.dev0）
+
+wireless新增set_role(role)、apply()、request(op,args=None)、emit(name,data=None)、events(limit=4)，configure/配对新增可选role。严格合同、最短复制示例、返回与错误、并发/队列限制见[完整分布式接口说明](分布式控制.md#公开接口与错误)；新42/43在portable目录。新capabilities为wireless_unified、wireless_runtime_role、wireless_bidirectional、wireless_events，旧API保留。
+
+交互使用现有屏幕 API 的完整文件为 [44_wireless_screen_interactive.py](../examples/portable/44_wireless_screen_interactive.py)，不新增 SDK/固件接口。SDK0.13.0.dev0、统一固件0.12.0-dev.0，从当前分支根目录运行 `.\.venv\Scripts\python.exe examples/portable/44_wireless_screen_interactive.py`。默认 COM5 复用已保存配对向 COM4 显示 `1234\n9999` 两行；持续输入发送，字面量 `\n` 换行，`/q` 或 Ctrl+C 退出；可选 `--port`、`--text`、`--hold`。每次先清屏再写新文字，1～192 UTF-8 字节、不自动折行；不写配对/接线/页面包/Program，退出释放屏幕，仅原默认页启用时恢复该页；接管停止正在运行的 Program，退出不自动重启，保存策略保持。输入验证、回执、错误及“两行显示正常”的用户确认范围见[交互文字说明](分布式控制.md#交互屏幕文字测试)，回执 `physical_verified=False` 保持原义。
+
+<a id="runtime-display-rotation-api"></a>
+
+## 21. 运行时屏幕方向（SDK0.13.0.dev1 / 固件0.12.0-dev.1）
+
+| 接口/状态 | 参数、返回与限制 |
+| --- | --- |
+| `robot.display.rotation(value)` | value 为整数0～3，非bool；本机需 `display_rotation=True`，先 begin，沿用控制会话/维护保护 |
+| `node.display.rotation(value)` | 同一本地接口；两板均需 `display_rotation=True`，且已有 `wireless_display=True` |
+| 成功回执 | `state="commanded", physical_verified=False, rotation, width, height, cleared=True`；原地旋转并清黑屏，调用后重画，不进行冷初始化 |
+| `get_status()["display"]` | rotation 为当前有效方向，configured_rotation 为保存方向，width/height 为有效尺寸；inactive 时使用保存方向 |
+
+ST7789 240×320型号的0/2为240×320竖屏，1/3为320×240横屏；ST7735S仍支持0/2为128×160、1/3为160×128。相反方向的倒置效果按安装观察。仅运行态，不写NVS/接线/保存页面/Program。成功release、再次begin、关闭会话或租约到期恢复保存方向；旋转清当前页标识/临时覆盖。页面不自动重排，尺寸不符返回 `CONFIG_INVALID`，须匹配实际画布，CRC保持。缺能力 `UnsupportedCapability` 且不发送旋转请求；参数在SDK抛 `ValueError`，原始协议非法字段为 `INVALID_ARGUMENT`，驱动失败 `HARDWARE_ERROR`。回执方向/尺寸/状态等非法时抛 `ProtocolError`，动作可能已执行，需查状态；无线旋转预算1000ms，begin仍1800ms，不自动重试。
+
+最短用法及[44示例](../examples/portable/44_wireless_screen_interactive.py)的 `/p`、`/l`、`/r0`～`/r3`、`/r`、`--rotation` 见[开发指南](开发指南.md#display-runtime-rotation)。顶部 `PORTRAIT_ROTATION=0`、`LANDSCAPE_ROTATION=3` 可改，当前快捷键竖0/横3。默认不要求新能力，选择旋转后重画最后成功文字。当前COM4由用户说明为ST7789 240×320 7针，已另经本地配置保存方向3（revision29），用户确认竖0正常、横3朝向正确；方向1虽为横屏但实物倒置。保留旧160×128页面/Program字节及启用策略，不缩放，不改Program自带映射。保存校准与运行态API不写NVS的合同分开，人工确认不改变回执 `physical_verified=False`，详见[验证记录](verification.md)。

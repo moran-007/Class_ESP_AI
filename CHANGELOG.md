@@ -1,9 +1,56 @@
 # 更新记录
 
+## 0.18.0+distributed.1 — 分支固件与配套 SDK
+
+同一固件支持运行时角色、双向请求、主动事件、屏幕实时旋转、会话引脚规则及 SDMMC 文件功能。
+
+本提交在 AI 实验室同步提交之后，便于分别比较固件和电脑端实验行为。
+
 ## 0.18.0+distributed — AI 实验室同步
 
 - 加入十二个 AI 课堂、视觉模型、训练工具及 22 个示例。
 - 沿用本分支设备接口，板端调用继续按固件能力判定。
+
+## SD 测试文件、媒体显示与 PCB 引脚说明（本次未发布扩展）
+
+- 在原只读probe之外增加独立的 `sd_files` 能力与 `mount/create_test_directory/write_bytes/write_text/read_bytes/read_text/list_files/abort_upload` 接口。文件操作限 `/ai_maker_test` 命名空间，只向本次会话新建目录独占创建文件；文件上限1MiB、分块768字节、提交校验长度与CRC32，不覆盖、不删除、不格式化、不开放任意整卡路径。失败关闭上传并保留部分文件，动作不自动重发。
+- 文件操作/清理观察到CD拔卡后锁存NO_CARD，插回也不继续旧挂载，需release后重新mount。隔离旧挂载事务，避免关闭时把旧FAT元数据写向替换卡；旧卡上下文只消费一次，VFS/主机/GPIO分阶段清理，失败保留owner，release耗时同样补偿租约。这不是热插拔无损、掉电恢复或未观察瞬间拔插的保证，不增加现场拔插/复用试验。
+- 新增portable31和硬件06媒体测试：写入彩色BMP、中文UTF-8 TXT、短WAV，读回SHA256比较，通过电脑中继与现有TFT接口显示图片、文字及音频元数据；不依赖Pillow，不执行当前PCB Codec播声，不声明脱机播放。沿用当前PCB固定SD/TFT接线，资产留卡，卸载失败保留引脚声明。
+- 新增 [PCB引脚占用与复用说明](docs/PCB引脚占用与复用说明.md)，区分固定铜线、芯片内部路由和软件owner；SD/屏幕/I²S/I²C复用仅做可行性判断，不进行1位/SPI切换或release后改GPIO试验。同步指南、完整API、协议和入口索引；实现、自动化、目标编译、实板回执及人工显示的分阶段结果见 [验证记录](docs/verification.md)。未发布。
+
+<!-- sd-integration:changelog:begin -->
+## SDMMC 只读探测（本次未发布扩展）
+
+- 从参考项目提取当前PCB的四位SDMMC默认接线：CLK1、CMD8、D0=13、D1=2、D2=9、D3=12、低有效CD5，默认20MHz；同步记录当前TFT/I²S接线，不把旧PCB示例当作当前测试基线。
+- 增加 `robot.sd.probe/status/release` 与 `sd_probe` 能力：卡初始化、物理容量、DMA内存首扇区读取及CRC32、故障后资源释放；probe不挂载文件系统、不写卡/格式化/NVS。无卡及驱动失败返回诊断报告，检查read_ok和cleanup_ok；此probe-only阶段不提供文件API，`sd_files=false`，后续文件扩展另以上节能力声明。
+- 增加可复制portable30与硬件测试入口，更新固定开发指南、完整API手册、接线、协议和验证状态。保留各分支既有版本与用户实验接线；主分支优先检查，其他分支适配状态、自动化/目标编译和实物确认分别见 [验证记录](docs/verification.md#sdmmc-只读探测本次未发布扩展)。本次未发布，未以参考项目历史实测代替当前固件验收。
+<!-- sd-integration:changelog:end -->
+
+## 未发布 — 同步主分支会话引脚（SDK0.13.0.dev3 / 统一固件0.12.0-dev.2）
+
+- 从教学主工作树未提交改动移植session_pin_claims；保存定义与本次声明分开，set不写NVS，configure显式保存，音频原子配置不强制维护，Program录制使用session_config，旧固件fallback保留。
+- 保留同BIN软件角色/双向事件/旋转；状态区分claimed与保存参考参数，连接灯在lazy/newclaim时仍拒绝抢脚；未扩大无线配置白名单。
+- 新48示例默认只说明，指定引脚和--run才执行，29无线入口不变。同步API/协议/安装/接线说明，详见[两分支说明](docs/主分支引脚规则同步.md)。本轮不修改主工作树/学员quick，不提交上传或烧录；软件/编译与实物状态分别记录。
+
+## 未发布 — 教学全功能对标（SDK0.13.0.dev2 / 沿用统一固件0.12.0-dev.1）
+
+- 教学基线3e239f3的12个SDK模块、183个公开函数签名无删除/改变；区分本地完整能力与无线白名单、软件/实板/实物验证。
+- 修复SerialTransport.read(0)误消费首字节，非法size在IO前拒绝；01查询不再接管Program；18默认不配网、显式--wifi才隐藏输入凭据，青色采用有效RGB通道；40旧页尺寸不匹配时继续直接文字，默认复用活动配对。
+- 新增45只读检查、46音频/47引脚手测（默认不连接/输出），以及[简易课程规划](docs/简易课程规划.md)。全native、最终SDK378项/skip1、配置20/editor6及14项已接硬件回执检查通过；完整范围及未确认项见[功能对标](docs/教学功能对标与测试.md)与[验证记录](docs/verification.md)。无固件改动、重刷或发布。
+
+## 未发布 — 运行时横竖屏（SDK0.13.0.dev1 / 统一固件0.12.0-dev.1）
+
+- 新增本地/远端 `display.rotation(value)`，整数0～3、非bool，需先begin及 `display_rotation` 能力（远端双方均需）。同款板仍使用同BIN，旋转原地修改控制器并清黑屏，不重复冷初始化，回执含有效方向、尺寸、cleared:true与physical_verified:false。
+- 状态区分有效rotation与保存configured_rotation。只改RAM，不写NVS/接线/保存页/Program；成功release、再次begin、会话关闭/租约到期恢复保存方向，清当前页及临时覆盖。尺寸不符的保存页返回CONFIG_INVALID，切回匹配方向再显示，页面CRC保持。无线旋转仍1000ms预算，begin仍1800ms，不自动重试。
+- 44交互示例的 `/p`、`/l` 使用顶部可改常量 `PORTRAIT_ROTATION=0`、`LANDSCAPE_ROTATION=3`；`/r0`～`/r3`及可选 `--rotation`直接指定方向，成功后重画最后文字，默认不旋转的旧文字路径保留。全native、SDK373项/skip1、配置20/editor6、目标编译与独立审查通过；COM4/5同BIN升级/verify、43双向事件正常。首轮14项采用当时错误保存的ST7735S profile，其尺寸是逻辑回执，不是实际面板识别。
+- 用户纠正COM4为ST7789 240×320 7针；仅本地配置校准为st7789_240x320、invert=True、rotation3，保留原引脚/亮度60，revision29，固件/BIN未变。新四方向回执0/2为240×320、1/3为320×240；用户确认竖屏0正常，横屏1倒置、横屏3“朝向正确”。原160×128页面/Program字节及启用策略保留，尺寸不符仍拒绝、不缩放，旧Program自带映射未改。本轮只实时Python控制；保存默认方向3与运行态API不写NVS分开，physical_verified仍False。完整校准及实物记录见[验证记录](docs/verification.md)。
+
+## 未发布 — 无线屏幕交互示例（沿用 SDK0.13.0.dev0 / 统一固件0.12.0-dev.0）
+
+- 新增 [44_wireless_screen_interactive.py](examples/portable/44_wireless_screen_interactive.py)：主机 COM5 复用已保存配对向 COM4 屏幕发送文字，默认 `1234\n9999` 两行；持续输入、字面量 `\n` 换行，`/q` 或 Ctrl+C 退出，可选 `--port/--text/--hold`。
+- 只用现有 API 清屏和绘制，不写配对、接线、页面包或 Program；文字 1～192 UTF-8 字节、不自动折行。控制会接管停止正在运行的 Program，退出不重启 Program，保存策略保持；退出释放屏幕，仅原默认页启用时恢复该页。同步开发指南、完整 API 手册、分布式说明和便携示例入口；无 SDK/固件逻辑变化，无需重编。
+- 2026-12-06 当前完整文件已获得 COM5→COM4 LAN 屏幕指令回执，用户确认“两行显示正常”。人工确认与命令回执分开记录，协议 `physical_verified=False` 不变；不据此确认其他字符、屏幕或 ESP-NOW。软件及后续实板检查见[验证记录](docs/verification.md)。
+
 
 ## 未发布 — 连接灯自选颜色（SDK0.12.0.dev5 / 固件0.11.0-dev.6）
 
@@ -173,3 +220,10 @@ SDK和固件版本均为0.5.0；本次发布归档的是已构建应用和wheel�
 - Release提供SDK wheel、应用BIN、固件说明ZIP、源码ZIP、发布清单和SHA256SUMS。
 
 验证边界：自动化回归与ESP32构建、实际板端配置检查已通过；SG90/屏幕有历史用户实物确认。收音、功放出声和录音回放质量仍待实际接线测试；未提供定制PCB文件或一键空白板安装包。
+
+
+## 未发布 — 分布式统一固件（SDK0.13.0.dev0 / 固件0.12.0-dev.0）
+
+- 新codex/distributed-control基于多设备e110448，同款板同BIN，软件维护指令设置off/master/slave并热应用，不重刷/改接线；旧无role记录默认off且保留配对。
+- 双端发送/接收/应答，独立主动事件Event7与有界8条队列，request/emit/events SDK及42/43例程；不自动重试动作，不做自动选举/多peer。
+- 本轮全native、SDK363项/skip1、配置20/editor6、统一目标编译及交叉只读审查通过；COM4/5已刷同BIN并verify，42轮双向并发查询、主动事件/队列、热切/关闭恢复/重启保存通过。首轮栈占用及事件旧epoch问题已修并重测；原页面/Program/灯配置保持，无效果展示。详见[验证表](docs/分布式控制.md#验证记录)。未发布。

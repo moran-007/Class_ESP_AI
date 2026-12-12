@@ -82,6 +82,37 @@ void backlight_and_cleanup_retry() {
   display_api.detach_ok=true;
   require(display.release(),"transient cleanup failure may recover");
 }
+void runtime_rotation_without_reinitialization() {
+  for (const char* name : {"st7789_240x320", "st7789_240x240", "st7735s_128x160"}) {
+    display_api={}; ai_maker::BoardDisplay display; auto value=spec(true); value.panel=name;
+    require(!display.rotation(0), "rotation needs an initialized screen");
+    require(display.begin(value), "begin before runtime rotation");
+    for (int rotation=0;rotation<4;++rotation) {
+      require(display.fill(0xF800), "draw before rotation");
+      require(display.rotation(rotation), "runtime rotation must succeed");
+      require(display_api.rotation==rotation && display_api.fill_color==0,
+              "rotation must reach controller and clear old pixels");
+      require(display_api.spi_starts==1 && display_api.spi_ends==0 &&
+              display_api.attaches==1 && display_api.detaches==0 && display_api.duty==9830,
+              "rotation must preserve SPI, pins, brightness and backlight binding");
+      const int w=rotation%2 ? display_api.native_height : display_api.native_width;
+      const int h=rotation%2 ? display_api.native_width : display_api.native_height;
+      const uint16_t pixel=1;
+      require(display.image(w-1,h-1,1,1,&pixel), "new bottom right pixel must fit");
+      require(!display.image(w,0,1,1,&pixel) && !display.image(0,h,1,1,&pixel),
+              "bitmap bounds must follow rotated geometry");
+    }
+    require(!display.rotation(-1) && !display.rotation(4) && display_api.rotation==3,
+            "invalid rotation must not change controller");
+    display_api.geometry_ok=false;
+    require(!display.rotation(0), "controller geometry mismatch must fail");
+    require(display.release(), "release after rotation failure");
+    require(!display.rotation(1), "released screen must reject rotation");
+    display_api.geometry_ok=true;
+    require(display.begin(value) && display_api.rotation==value.rotation,
+            "begin must restore the configured orientation");
+  }
+}
 void partial_begin_failures_cleanup() {
   for (int fault=0;fault<5;++fault) {
     display_api={}; ai_maker::BoardDisplay display;
@@ -108,6 +139,7 @@ int main() {
     dormant_and_idempotent();
     panels_rotation_mapping_and_text();
     backlight_and_cleanup_retry();
+    runtime_rotation_without_reinitialization();
     partial_begin_failures_cleanup();
     std::cout<<"PASS display panel/rotation/map/text, brightness, partial init and cleanup faults\n";
     return 0;

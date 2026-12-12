@@ -1,10 +1,6 @@
 #pragma once
+#include <cstdint>
 #include <string>
-
-#ifndef AI_MAKER_WIRELESS_ROLE
-#define AI_MAKER_WIRELESS_ROLE 0
-#endif
-static_assert(AI_MAKER_WIRELESS_ROLE >= 0 && AI_MAKER_WIRELESS_ROLE <= 2, "Wireless role must be disabled/master/slave");
 
 namespace ai_maker {
 class DeviceCore;
@@ -15,14 +11,18 @@ class BoardWireless {
   BoardWireless(const BoardWireless&) = delete;
   BoardWireless& operator=(const BoardWireless&) = delete;
   void begin(const std::string& stored);
+  bool apply(const std::string& stored, std::string& error);
   void service(DeviceCore& core);
   // peer_last_seen_ms is age since a matching authenticated ProbeAck, or null
   // before any such Ack. Presence and application traffic reveal no boot/key.
   std::string status() const;
   bool exchange(const std::string& request, std::string& response, std::string& error);
+  bool publishEvent(const std::string& name, const std::string& data, uint32_t& sequence, std::string& error);
+  std::string readEvents(int limit);
   bool usesEspNow() const;
  private:
   struct Impl;
   Impl* impl_ = nullptr;
+  DeviceCore* core_ = nullptr;
 };
 }  // namespace ai_maker

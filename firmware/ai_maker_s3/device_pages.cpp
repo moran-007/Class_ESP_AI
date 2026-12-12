@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 
 namespace ai_maker {
 namespace {
@@ -81,7 +82,7 @@ bool DeviceCore::loadPagesState(JsonObjectConst state, int version) {
     page_error_ = "Saved page slot is missing or invalid"; return false;
   }
   const std::string id = p["default_page"].as<std::string>();
-  if (!hasPage(candidate, id) || (p["startup_enabled"].as<bool>() && !pageFitsDisplay(candidate, display_))) {
+  if (!hasPage(candidate, id) || (p["startup_enabled"].as<bool>() && !pageFitsDisplay(candidate, saved_display_))) {
     page_error_ = "Saved default page does not match screen"; return false;
   }
   page_settings_.slot = slot; page_settings_.crc32 = crcString(crc);
@@ -92,12 +93,12 @@ bool DeviceCore::loadPagesState(JsonObjectConst state, int version) {
 
 bool DeviceCore::showPage(const std::string& id, bool standalone) {
   if (!hasPage(page_project_, id)) { page_error_ = "Page ID not found"; return false; }
-  if (!pageFitsDisplay(page_project_, display_)) { page_error_ = "Page canvas does not match configured screen"; return false; }
+  if (!pageFitsDisplay(page_project_, effectiveDisplaySpec())) { page_error_ = "Page canvas does not match runtime screen"; return false; }
   if (!display_active_ || !display_driver_ok_) {
     if ((display_active_ || !display_driver_ok_) && !hardware_.releaseDisplay()) {
       display_driver_ok_ = false; page_error_ = "Display cleanup failed"; return false;
     }
-    display_driver_ok_ = hardware_.beginDisplay(display_);
+    display_driver_ok_ = hardware_.beginDisplay(effectiveDisplaySpec());
     if (!display_driver_ok_) {
       hardware_.releaseDisplay(); display_active_ = false;
       page_error_ = "Display initialization failed"; return false;
@@ -112,6 +113,7 @@ bool DeviceCore::showPage(const std::string& id, bool standalone) {
 bool DeviceCore::resumeDefaultPage() {
   if (reset_pending_) return true;
   if (maintenance_ || storage_fault_ || !session_.empty() || program_context_active_ || program_boot_pending_ || !page_settings_.startup_enabled) return true;
+  if (!claimSavedDisplay(page_error_)) return false;
   page_text_overrides_.clear();
   return showPage(page_settings_.default_page, true);
 }
@@ -171,7 +173,7 @@ void DeviceCore::dispatchPages(const std::string& op, JsonObjectConst args, Json
       return reject(response, "STORAGE_ERROR", "Page project not saved; previous project retained");
     PageSettings settings;
     settings.slot = slot; settings.crc32 = crcString(pageCrc32(next.json)); settings.default_page = firstPageId(next);
-    if (!hardware_.saveState(stateBlob(maintenance_, revision_, servos_, servo_count_, display_, &settings)))
+    if (!hardware_.saveState(stateBlob(maintenance_, revision_, saved_servos_, saved_servo_count_, saved_display_, &settings)))
       return reject(response, "STORAGE_ERROR", "Page metadata not saved; previous project retained");
     const int old_slot = page_settings_.slot;
     page_settings_ = settings; page_project_ = std::move(next); page_text_overrides_.clear(); shown_page_.clear();
@@ -182,7 +184,7 @@ void DeviceCore::dispatchPages(const std::string& op, JsonObjectConst args, Json
     if (!keys(args, {})) return reject(response, "INVALID_ARGUMENT", "pages.clear takes no arguments");
     if (!maintenance_) return reject(response, "MAINTENANCE_REQUIRED", "Enter maintenance before removing saved pages");
     const PageSettings empty;
-    if (!hardware_.saveState(stateBlob(true, revision_, servos_, servo_count_, display_, &empty)))
+    if (!hardware_.saveState(stateBlob(true, revision_, saved_servos_, saved_servo_count_, saved_display_, &empty)))
       return reject(response, "STORAGE_ERROR", "Page metadata could not be cleared");
     PageProject blank;
     page_settings_ = empty; page_project_ = std::move(blank);
@@ -195,7 +197,12 @@ void DeviceCore::dispatchPages(const std::string& op, JsonObjectConst args, Json
       return reject(response, "INVALID_ARGUMENT", "Invalid page ID");
     const std::string id = args["id"].as<std::string>();
     if (!hasPage(page_project_, id)) return reject(response, "DEVICE_NOT_FOUND", "Page ID not found");
-    if (!pageFitsDisplay(page_project_, display_)) return reject(response, "CONFIG_INVALID", "Configure matching screen size before showing page");
+    if (!pageFitsDisplay(page_project_, display_.enabled ? effectiveDisplaySpec() : saved_display_))
+      return reject(response, "CONFIG_INVALID", "Runtime screen size must match page canvas");
+    if (!display_.enabled && saved_display_.enabled) {
+      std::string error;
+      if (!claimSavedDisplay(error)) return reject(response, "RESOURCE_CONFLICT", error);
+    }
     page_text_overrides_.clear();
     if (!showPage(id, false)) return reject(response, "HARDWARE_ERROR", page_error_);
     data["id"] = id; data["state"] = "commanded"; data["physical_verified"] = false; return;
@@ -224,10 +231,24 @@ void DeviceCore::dispatchPages(const std::string& op, JsonObjectConst args, Json
         return reject(response, "INVALID_ARGUMENT", "Default page ID not found");
       next.default_page = args["id"].as<std::string>();
     }
-    if (next.startup_enabled && (next.slot < 0 || !hasPage(page_project_, next.default_page) || !pageFitsDisplay(page_project_, display_)))
+    const DisplaySpec candidate = display_.enabled ? display_ : saved_display_;
+    if (next.startup_enabled && (next.slot < 0 || !hasPage(page_project_, next.default_page) ||
+        !pageFitsDisplay(page_project_, candidate)))
       return reject(response, "CONFIG_INVALID", "Saved page and matching screen are required for startup");
-    if (!hardware_.saveState(stateBlob(false, revision_, servos_, servo_count_, display_, &next)))
+    if (next.startup_enabled && !display_.enabled && saved_display_.enabled) {
+      std::string error;
+      if (displayConflict(candidate, error)) return reject(response, "RESOURCE_CONFLICT", error);
+    }
+    if (next.startup_enabled && revision_ == std::numeric_limits<uint32_t>::max())
+      return reject(response, "CONFIG_INVALID", "Configuration revision exhausted");
+    const auto revision = revision_ + (next.startup_enabled ? 1U : 0U);
+    const DisplaySpec startup_display = next.startup_enabled ? candidate : saved_display_;
+    if (!hardware_.saveState(stateBlob(false, revision, saved_servos_, saved_servo_count_, startup_display, &next)))
       return reject(response, "STORAGE_ERROR", "Startup settings not saved; previous settings retained");
+    saved_display_ = startup_display; revision_ = revision;
+    if (next.startup_enabled && !display_.enabled) {
+      display_ = candidate; display_brightness_ = candidate.brightness;
+    }
     page_settings_ = next; writePagesInfo(data); return;
   }
   reject(response, "UNSUPPORTED_OPERATION", "Unknown page operation");

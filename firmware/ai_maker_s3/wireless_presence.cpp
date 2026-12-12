@@ -1,6 +1,18 @@
 #include "wireless_presence.h"
 
 namespace ai_maker {
+bool WirePeerEpoch::confirmHandshake(uint64_t nonce, uint32_t last_probe_sequence) {
+  if (!nonce) return false;
+  nonce_ = nonce;
+  if (last_probe_sequence > floor_) floor_ = last_probe_sequence;
+  return true;
+}
+bool WirePeerEpoch::confirmProbe(uint64_t nonce, uint32_t sequence) {
+  if (!nonce || !sequence || (nonce != nonce_ && sequence <= floor_)) return false;
+  nonce_ = nonce;
+  if (sequence > floor_) floor_ = sequence;
+  return true;
+}
 void WirelessPresence::reset(uint64_t local_nonce) {
   local_nonce_ = local_nonce;
   sequence_ = pending_sequence_ = pending_since_ = last_probe_ = last_seen_ = 0;
