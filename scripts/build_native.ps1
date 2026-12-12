@@ -13,7 +13,7 @@ $coreDirectory = Join-Path $projectRoot 'firmware\ai_maker_s3'
 $nativeDirectory = Join-Path $projectRoot 'tests\native'
 $outputDirectory = Join-Path $projectRoot 'build-native'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_wireless.cpp', 'wireless_types.cpp', 'wireless_frame.cpp', 'wireless_presence.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
+$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_sd.cpp', 'device_sd_files.cpp', 'device_wireless.cpp', 'wireless_types.cpp', 'wireless_frame.cpp', 'wireless_presence.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
 $coreObjects = @()
 foreach ($source in $coreSources) {
     $object = Join-Path $outputDirectory (([IO.Path]::GetFileNameWithoutExtension($source)) + '.o')
@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Counter runtime tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Page-program runtime test compilation failed.' }
 & (Join-Path $outputDirectory 'test_program_pages_core.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Page-program runtime tests failed.' }
-foreach ($testName in @('test_interactive_program', 'test_clock_core', 'test_wireless_core', 'test_wireless_frame', 'test_wireless_presence', 'test_wireless_indicator')) {
+foreach ($testName in @('test_interactive_program', 'test_clock_core', 'test_session_pins', 'test_wireless_core', 'test_wireless_frame', 'test_wireless_presence', 'test_wireless_indicator')) {
     & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory "$testName.cpp") '-o' (Join-Path $outputDirectory "$testName.exe")
     if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $testName" }
     & (Join-Path $outputDirectory "$testName.exe")
@@ -81,3 +81,34 @@ if ($LASTEXITCODE -ne 0) { throw 'Display driver fault tests failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Audio driver test compilation failed.' }
 & (Join-Path $outputDirectory 'test_board_audio.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Audio driver fault tests failed.' }
+
+# SD uses a dedicated fake platform; no card, filesystem or serial port is used.
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_sd_core.cpp') '-o' (Join-Path $outputDirectory 'test_sd_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD core compilation failed.' }
+& (Join-Path $outputDirectory 'test_sd_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD core tests failed.' }
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-DAI_MAKER_SD_FILES_TEST_PLATFORM' '-I' (Join-Path $nativeDirectory 'sd_stubs') '-I' $coreDirectory (Join-Path $coreDirectory 'board_sd.cpp') (Join-Path $coreDirectory 'board_sd_files.cpp') (Join-Path $nativeDirectory 'sd_stubs/sd_files_platform.cpp') (Join-Path $nativeDirectory 'test_board_sd.cpp') '-o' (Join-Path $outputDirectory 'test_board_sd.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD driver compilation failed.' }
+& (Join-Path $outputDirectory 'test_board_sd.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD driver fault tests failed.' }
+
+
+# Wireless branches retain both directions of SD/indicator GPIO ownership.
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_sd_wireless.cpp') '-o' (Join-Path $outputDirectory 'test_sd_wireless.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD/wireless core compilation failed.' }
+& (Join-Path $outputDirectory 'test_sd_wireless.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD/wireless resource tests failed.' }
+
+# Bounded FAT APIs: protocol tests plus production driver on an in-memory FS.
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_sd_files_core.cpp') '-o' (Join-Path $outputDirectory 'test_sd_files_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD file protocol compilation failed.' }
+& (Join-Path $outputDirectory 'test_sd_files_core.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD file protocol tests failed.' }
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-DAI_MAKER_SD_FILES_TEST_PLATFORM' '-I' (Join-Path $nativeDirectory 'sd_stubs') '-I' $coreDirectory (Join-Path $coreDirectory 'board_sd.cpp') (Join-Path $coreDirectory 'board_sd_files.cpp') (Join-Path $nativeDirectory 'sd_stubs/sd_files_platform.cpp') (Join-Path $nativeDirectory 'test_board_sd_files.cpp') '-o' (Join-Path $outputDirectory 'test_board_sd_files.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD file driver compilation failed.' }
+& (Join-Path $outputDirectory 'test_board_sd_files.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD file driver tests failed.' }
+& $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' '-DAI_MAKER_SD_DMA_GUARD' '-I' (Join-Path $nativeDirectory 'sd_stubs') (Join-Path $coreDirectory 'sdmmc_dma_guard.cpp') (Join-Path $nativeDirectory 'test_sd_dma_guard.cpp') '-o' (Join-Path $outputDirectory 'test_sd_dma_guard.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD DMA guard compilation failed.' }
+& (Join-Path $outputDirectory 'test_sd_dma_guard.exe')
+if ($LASTEXITCODE -ne 0) { throw 'SD DMA guard tests failed.' }

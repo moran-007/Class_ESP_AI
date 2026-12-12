@@ -37,6 +37,26 @@ class SerialReadTests(unittest.TestCase):
         wire._serial = SerialStub(payload, timeout)
         return wire, wire._serial
 
+    def test_zero_length_read_does_not_consume_or_reconfigure_serial(self):
+        wire, port = self.connect(b"ABC", timeout=0.02)
+        self.assertEqual(wire.read(0, 2), b"")
+        self.assertEqual(port.pending, b"ABC")
+        self.assertEqual(port.reads, [])
+        self.assertEqual(port.reconfigurations, [])
+        self.assertEqual(port.timeout, 0.02)
+        self.assertEqual(wire.read(3, 2), b"ABC")
+
+    def test_invalid_read_sizes_are_rejected_before_serial_io(self):
+        for size in (-1, True, False, 0.0, 1.0, "1", None):
+            with self.subTest(size=size):
+                wire, port = self.connect(b"ABC", timeout=0.02)
+                with self.assertRaises(ValueError):
+                    wire.read(size, 2)
+                self.assertEqual(port.pending, b"ABC")
+                self.assertEqual(port.reads, [])
+                self.assertEqual(port.reconfigurations, [])
+                self.assertEqual(port.timeout, 0.02)
+
     def test_fragmented_response_does_not_reconfigure_each_read(self):
         payload = bytes(range(256)) * 5 + b"\n"
         wire, port = self.connect(payload)

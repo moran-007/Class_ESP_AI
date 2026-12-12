@@ -23,6 +23,7 @@ from .program import Programs
 from .wifi import Wifi
 from .voice import RobotVoice
 from .clock import Clock
+from .sd import Sd
 from .wireless import Wireless
 from .led_colors import _named_rgb, _rgb_channels
 
@@ -30,7 +31,7 @@ MAX_LINE = 4096
 PROTOCOL_VERSION = 1
 FAMILY = "ai-maker-s3"
 READ_ONLY_OPS = frozenset({"device.info", "device.status", "pins.list", "config.get",
-                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status",
+                           "program.info", "pages.info", "audio.info", "wifi.status", "clock.status", "sd.status",
                            "wireless.status"})
 
 
@@ -102,6 +103,7 @@ class Robot:
         self.program = Programs(self)
         self.wifi = Wifi(self)
         self.clock = Clock(self)
+        self.sd = Sd(self)
         self.wireless = Wireless(self)
         self.web = _Unavailable("student_web")
         self.ai = RobotVoice(self)
@@ -632,22 +634,30 @@ class _Servo:
             min_pulse_us: int = 1000, max_pulse_us: int = 2000) -> dict[str, Any]:
         """Set a servo signal pin; default SG90 classroom preset, no movement.
 
-        Equivalent to configure(name, pin, ...), with the classroom pulse preset.
-        Set all devices, then robot.start(), then servo.move(name, angle).
+        On session_pin_claims firmware the mapping lasts for this session;
+        configure() also saves a reusable definition. Older firmware keeps its
+        original persistence workflow. Call robot.start() before actions.
         Match independent power, common ground and calibration to your servo.
         """
-        return self.configure(name, pin, min_angle=min_angle, max_angle=max_angle,
-                              min_pulse_us=min_pulse_us, max_pulse_us=max_pulse_us)
+        return self._configure(name, pin, min_angle=min_angle, max_angle=max_angle,
+                               min_pulse_us=min_pulse_us, max_pulse_us=max_pulse_us,
+                               persist=False)
 
     def configure(
         self, name: str, pin: int, *, min_angle: int = 30, max_angle: int = 150,
         min_pulse_us: int = 500, max_pulse_us: int = 2500,
     ) -> dict[str, Any]:
-        """Save a mapping and remain in maintenance. Never move automatically.
+        """Save a mapping and claim this servo. Never move automatically.
 
-        Physical rewiring requires maintenance BEFORE power is disconnected.
-        This convenience method is not a substitute for that safety sequence.
+        Firmware with session_pin_claims validates conflicts atomically without
+        stopping other devices. Older firmware uses the maintenance workflow.
         """
+        return self._configure(name, pin, min_angle=min_angle, max_angle=max_angle,
+                               min_pulse_us=min_pulse_us, max_pulse_us=max_pulse_us,
+                               persist=True)
+
+    def _configure(self, name, pin, *, min_angle, max_angle,
+                   min_pulse_us, max_pulse_us, persist):
         _name(name)
         _integer(pin, "pin", 0, 48)
         _integer(min_angle, "min_angle", 0, 180)
@@ -656,13 +666,15 @@ class _Servo:
         _integer(max_pulse_us, "max_pulse_us", 500, 2500)
         if min_angle >= max_angle or min_pulse_us >= max_pulse_us:
             raise ValueError("角度及脉宽上下限必须严格递增")
-        self._robot.maintenance.enter()
-        current = self._robot.config.get()
-        config = copy.deepcopy(current["config"])
         item = {
             "name": name, "pin": pin, "min_angle": min_angle, "max_angle": max_angle,
             "min_pulse_us": min_pulse_us, "max_pulse_us": max_pulse_us,
         }
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+            return self._robot._request('servo.configure', {**item, 'persist': persist})
+        self._robot.maintenance.enter()
+        current = self._robot.config.get()
+        config = copy.deepcopy(current["config"])
         servos = config["servos"]
         for index, existing in enumerate(servos):
             if existing["name"] == name:
@@ -734,7 +746,9 @@ class _Display:
 
         fps=1..60 limits PC display.image() frame starts; None means no added
         limit. It does not set panel scan rate or guarantee transfer throughput.
-        Existing configure() remains available with its original contract.
+        On session_pin_claims firmware this claims wiring only for this session;
+        configure() explicitly saves it. Older firmware retains its saved-config
+        and maintenance workflow.
         """
         values = dict(sck=sck, mosi=mosi, cs=cs, dc=dc, rst=rst, backlight=backlight)
         seen = {key for key, value in values.items() if value is not None}
@@ -753,7 +767,8 @@ class _Display:
             _integer(fps, 'fps（整屏图片发送上限）', 1, 60)
         defaults = dict(sck=4, mosi=5, cs=15, dc=7, rst=6, backlight=-1)
         values = {k: defaults[k] if v is None else v for k, v in values.items()}
-        result = self.configure(panel, **values, rotation=rotation, invert=invert, brightness=brightness)
+        result = self._configure(panel, **values, rotation=rotation, invert=invert,
+                                 brightness=brightness, persist=False)
         self._start_requested = True
         self._fps = fps
         self._last_frame_at = None
@@ -783,7 +798,17 @@ class _Display:
         cs: int = 15, dc: int = 7, rst: int = 6, backlight: int = -1,
         rotation: int = 1, invert: bool | None = None, brightness: int | None = None,
     ) -> dict[str, Any]:
-        """Save screen wiring in maintenance; never initialize or draw yet."""
+        """Save and claim screen wiring; never initialize or draw yet.
+
+        New firmware checks conflicts before changing any output. Older firmware
+        requires the original maintenance workflow.
+        """
+        return self._configure(panel, sck=sck, mosi=mosi, cs=cs, dc=dc, rst=rst,
+                               backlight=backlight, rotation=rotation, invert=invert,
+                               brightness=brightness, persist=True)
+
+    def _configure(self, panel, *, sck, mosi, cs, dc, rst, backlight,
+                   rotation, invert, brightness, persist):
         self._check()
         if not isinstance(panel, str) or panel not in self._PANELS:
             raise ValueError("panel 须为 st7789_240x320/st7789_240x240/st7735s_128x160")
@@ -804,16 +829,23 @@ class _Display:
         _integer(brightness, "brightness", 0, 100)
         if backlight == -1 and brightness != 100:
             raise ValueError("未连接 GPIO 背光时 brightness 只能为100，不能调光")
+        display = {"panel": panel, **signals, "backlight": backlight,
+                   "rotation": rotation, "invert": invert, "brightness": brightness}
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+            return self._robot._request('display.configure', {**display, 'persist': persist})
         self._robot.maintenance.enter()
         current = self._robot.config.get()
         config = copy.deepcopy(current["config"])
-        config["display"] = {"panel": panel, **signals, "backlight": backlight,
-                             "rotation": rotation, "invert": invert, "brightness": brightness}
+        config["display"] = display
         return self._robot.config.apply(config, expected_revision=current["revision"])
 
     def unconfigure(self) -> dict[str, Any]:
-        """Remove only the display mapping and remain in maintenance."""
+        """Remove the display definition and claim, preserving other devices."""
         self._check()
+        if self._robot._info.get('capabilities', {}).get('session_pin_claims') is True:
+            result = self._robot._request('display.unconfigure')
+            self._start_requested = False
+            return result
         self._robot.maintenance.enter()
         current = self._robot.config.get()
         config = copy.deepcopy(current["config"])

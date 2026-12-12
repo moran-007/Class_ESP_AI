@@ -6,6 +6,8 @@
 #include <string>
 #include "page_model.h"
 #include "audio_types.h"
+#include "sd_types.h"
+#include "sd_file_types.h"
 #include "program_model.h"
 
 namespace ai_maker {
@@ -90,6 +92,20 @@ class Hardware {
   virtual bool finishAudioPlayback() { return false; }
   virtual bool stopAudioIO() { return true; }
   virtual bool releaseAudio() { return true; }
+  virtual bool sdAvailable() const { return false; }
+  virtual uint32_t monotonicMs() const { return 0; }
+  virtual SdSnapshot probeSd(const SdSpec&) { return {}; }
+  virtual bool releaseSd() { return true; }
+  virtual bool sdFilesAvailable() const { return false; }
+  virtual bool sdFilesystemMounted() const { return false; }
+  virtual SdSnapshot mountSd(const SdSpec&) { return {}; }
+  virtual SdFileResult sdCreateDirectory(const std::string&) { return {}; }
+  virtual SdFileResult sdUploadBegin(const std::string&, uint32_t, uint32_t) { return {}; }
+  virtual SdFileResult sdUploadChunk(uint32_t, const std::string&) { return {}; }
+  virtual SdFileResult sdUploadCommit() { return {}; }
+  virtual SdFileResult sdUploadAbort() { return {}; }
+  virtual SdFileResult sdReadFile(const std::string&, uint32_t, uint32_t) { return {}; }
+  virtual SdFileResult sdListFiles(const std::string&, uint32_t, uint32_t) { return {}; }
   virtual bool wifiAvailable() const { return false; }
   virtual bool loadWifi(std::string&) { return false; }
   virtual bool saveWifi(const std::string&) { return false; }
@@ -141,6 +157,10 @@ class DeviceCore {
   std::array<int, 49> values_{};
   std::array<ServoSpec, kMaxServos> servos_{};
   size_t servo_count_ = 0;
+  // Persistent definitions are separate from the devices claimed by this run.
+  std::array<ServoSpec, kMaxServos> saved_servos_{};
+  size_t saved_servo_count_ = 0;
+  DisplaySpec saved_display_;
   uint32_t revision_ = 0;
   bool maintenance_ = false;
   bool storage_fault_ = false;
@@ -166,6 +186,9 @@ class DeviceCore {
   bool audio_cleanup_fault_ = false;
   bool audio_recording_ = false, audio_playing_ = false;
   uint32_t audio_read_bytes_ = 0, audio_written_bytes_ = 0;
+  SdSpec sd_spec_;
+  SdSnapshot sd_report_;
+  bool sd_claimed_ = false;
   ProgramModel program_;
   bool program_enabled_ = false, program_loop_ = false, program_running_ = false;
   bool program_boot_pending_ = false, program_waiting_ = false, program_context_active_ = false;
@@ -249,9 +272,18 @@ class DeviceCore {
   bool stopOutputs();
   ServoSpec* findServo(const std::string& name);
   const ServoSpec* servoForPin(int pin) const;
+  const ServoSpec* savedServo(const std::string& name) const;
+  std::string pinOwner(int pin) const;
+  void clearSessionConfiguration();
+  bool displayConflict(const DisplaySpec& display, std::string& error) const;
+  bool servoConflict(const ServoSpec& servo, std::string& error) const;
+  bool claimSavedDisplay(std::string& error);
+  void dispatchPeripheralConfigure(const std::string& op, JsonObjectConst args, JsonDocument& response);
   bool parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxServos>& out,
-                   size_t& count, DisplaySpec& display, std::string& error, bool ignore_audio = false) const;
+                   size_t& count, DisplaySpec& display, std::string& error,
+                   bool ignore_audio = false, bool definitions_only = false) const;
   void writeConfig(JsonObject target) const;
+  void writeSavedConfig(JsonObject target) const;
   std::string stateBlob(bool maintenance, uint32_t revision,
                         const std::array<ServoSpec, kMaxServos>& servos, size_t count,
                         const DisplaySpec& display, const PageSettings* pages = nullptr) const;
@@ -268,6 +300,11 @@ class DeviceCore {
   bool audioPin(int pin) const;
   bool releaseAudioDevice(bool clear_config);
   void clearAudioSession();
+  bool sdPin(int pin) const;
+  bool releaseSdDevice();
+  void writeSdInfo(JsonObject target) const;
+  void dispatchSd(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  void dispatchSdFiles(const std::string& op, JsonObjectConst args, JsonDocument& response);
   void loadProgram();
   void writeProgramInfo(JsonObject target) const;
   void dispatchProgram(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);

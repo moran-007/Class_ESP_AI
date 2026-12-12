@@ -4,6 +4,8 @@
 
 用 `copy_examples('AI示例')` 复制 22 个 AI 示例。可运行 [52_image_preview.py](ai_labs/52_image_preview.py) 或 [53_gesture_preview.py](ai_labs/53_gesture_preview.py) 检查电脑摄像头和预览。无线分支的 AI 示例位于 `ai_labs/`。训练与协同示例见[分支使用说明](../../docs/AI实验室分支使用说明.md)。
 
+[48_session_pins.py](48_session_pins.py)同步主分支的新会话引脚示例，SDK0.12.0.dev6 / 固件0.11.0-dev.7；29仍保留原无线配对例程。运行前先按实际接线修改PIN；保存屏幕不预占新会话GPIO，真正声明仍互斥。生命周期与版本边界见[同步说明](../../docs/主分支引脚规则同步.md)。01现为只读，18默认不配网，仅 `--wifi` 才隐藏输入密码。
+
 实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
 这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。本地新包尚未发布GitHub附件，公开0.9.0下载仍提供旧SDK。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。
@@ -51,9 +53,18 @@
 | [38_short_pair_now.py](38_short_pair_now.py) | SDK0.12.0.dev2 / 沿用固件0.11.0-dev.1：双USB用NOW(index=1)、同码和配对(1)保存双方；成功后显式start，关闭后手动RESET，不自动复位或重试。 |
 | [39_short_pair_lan.py](39_short_pair_lan.py) | 同上：双USB准备ip1/ip2等独立RAM预设，选组1与同码配对；16槽不是1对多，只有所选组写现有单peer固件。 |
 | [40_wireless_screen.py](40_wireless_screen.py) | SDK0.12.0.dev3 / 两板固件0.11.0-dev.4：主机按ip1与从机(1)无线切换已保存home/status页、更新文字，最后直接清屏写字；复用从机ST7735s 160×128接线，不保存页面或Program。 |
+| [48_session_pins.py](48_session_pins.py) | SDK0.12.0.dev6 / 固件0.11.0-dev.7及session_pin_claims。无屏幕时GPIO4作普通输出，展示GPIO与舵机会话声明的双向冲突；不移动舵机、不改持久接线。 |
+| [30_sd_probe.py](30_sd_probe.py) | 本次源码SDK/教学固件及sd_probe能力。按当前PCB四位SDMMC1/8/13/2/9/12、CD5进行卡初始化、容量和首扇区只读CRC32测试；20MHz，结束释放引脚，不写卡/格式化/挂载文件系统。 |
+| [31_sd_media.py](31_sd_media.py) | 本轮源码SDK/教学固件及sd_files能力。在新测试目录独占写入BMP/TXT/WAV，读回SHA256，再经电脑中继显示图片、中文文字与音频元数据。SD1/8/13/2/9/12/CD5；TFT10/11/RST7/DC21/CS14/BL6，ST7789 240×320、rotation1。不覆盖/删除/格式化，不播Codec声音，资产留卡。 |
 | [Wi-Fi 屏幕真机测试](../../tests/wifi/README.md) | 测试入口在 `tests/wifi/`，复用板上 Wi-Fi 和屏幕接线，实时显示名称、IP 和北京时间 |
 
 逐项用途、短代码、参数解释和常见问题见 [开发指南](../../docs/开发指南.md)。后续新增功能同时更新该指南与本表；上述文件可单独复制，所有IO按实际接线调整。
+
+SD媒体测试使用当前PCB明确接线，不依赖本机素材文件或配置窗口；显示由电脑解码后发送，不是脱机执行。软件owner为空不证明焊接线路电气空闲；[PCB引脚说明](../../docs/PCB引脚占用与复用说明.md)仅给可行性判断，本轮不执行引脚复用或模式切换。
+
+媒体测试不做现场拔插：文件操作/清理首次观察到CD拔卡后锁存NO_CARD，插回卡也需成功release后重新mount，不继续旧上传。清理失败保留owner；未观察到的瞬间拔插不能保证检测，异常可能留部分文件，不自动删除/重发，不构成热插拔无损或掉电耐久测试。
+
+SDK0.12.0配合固件0.11.0时，display/servo.set只声明本次会话，不再写持久接线；audio.set同样按当前占用检查。正常关闭程序后临时声明释放，历史参数不挡新的GPIO实验。原子set不主动进入维护、不停无关输出，失败先报RESOURCE_CONFLICT；旧固件仍沿用维护/持久映射预占流程。开机页面只在用户明确启用后按已连接屏幕工作。
 
 音频功能要求教学固件0.5.0；旧固件会明确报不支持，不模拟成功。默认接线来自原项目但不是强制接口。INMP441的SD是**音频数据输出**，接ESP32 din；MAX98357A的DIN接ESP32 dout，功放SD/EN是**关断控制**，不是数据。换线先维护、断电。麦克风L/R接地选left；若接高电平，set中改mic_channel="right"。
 

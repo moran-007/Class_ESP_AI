@@ -1,18 +1,22 @@
-# V0.3 屏幕实现合同（协议仍为v1）
+# 屏幕实现合同（协议仍为v1）
 
-固件与SDK均为0.3.0。一个独占SPI屏幕，原项目参考SCK4/MOSI5/CS15/DC7/RST6，BLK可选-1（无GPIO控制）或合法空闲GPIO；所有信号可配置，MISO不使用。支持panel枚举`st7789_240x320`、`st7789_240x240`、`st7735s_128x160`。7/8针ST7789使用相同控制器；有BLK且接GPIO时配置backlight，否则-1。rotation=0..3，invert布尔（ST7789通常true，ST7735通常false）。
+当前多设备固件0.11.0-dev.7 / SDK0.12.0.dev6，声明 `session_pin_claims=true`；基础屏幕接口始于V0.3。一个独占SPI屏幕，参考SCK4/MOSI5/CS15/DC7/RST6，BLK可选-1或合法空闲GPIO；所有信号可配置，MISO不使用。支持panel枚举 `st7789_240x320`、`st7789_240x240`、`st7735s_128x160`。7/8针ST7789使用相同控制器；有BLK且接GPIO时配置backlight，否则-1。rotation=0..3，invert布尔（ST7789通常true，ST7735通常false）。
 
 ## 配置与生命周期
 
 已有schema_version=1与servos保留，新增可选display字段，缺失或null表示禁用，序列化禁用时省略：
 
 ```json
-{"schema_version":1,"servos":[],"display":{"panel":"st7789_240x320","sck":4,"mosi":5,"cs":15,"dc":7,"rst":6,"backlight":-1,"rotation":1,"invert":true,"brightness":60}}
+{"schema_version":1,"servos":[],"display":{"panel":"st7789_240x320","sck":4,"mosi":5,"cs":15,"dc":7,"rst":6,"backlight":-1,"rotation":1,"invert":true,"brightness":100}}
 ```
 
-display对象必须具备以上全部字段，拒绝未知字段、类型不符、系统保留脚、重复脚和与任意舵机脚冲突。配置只在维护模式保存；恢复配置、重启、退出维护均不初始化屏幕。配置有效即保留屏幕引脚，不论是否已begin；pins.list的owner为display。一个背光GPIO占用LEDC通道3，一般PWM配额因此从4变3，舵机仍4；-1时一般PWM仍4。brightness=0..100，带BLK以固定1kHz/14bit PWM控制。无BLK只能存brightness=100，brightness命令明确不支持。
+display对象须具备全部字段，拒绝未知字段、类型不符、系统保留脚及内部重复脚。新控制会话从空外设声明开始；NVS历史屏幕定义不占引脚或PWM通道。显式配置屏幕时，与当前GPIO、舵机、音频及通道预算冲突须在任何释放或保存前返回 `RESOURCE_CONFLICT`，不停止原输出。当前屏幕声明存在时 `pins.list.owner=display`，即使还未begin也预占指定引脚；带GPIO背光再占用LEDC通道3，使通用PWM从4路变3路。无GPIO背光为-1且brightness必须100；带GPIO背光brightness=0..100、固定1kHz/14bit。
 
-display.begin显式初始化SPI和屏幕、清黑屏。其余绘图先要求begin。会话停止/关闭/租约到期/维护进入会关闭显示、停止背光并释放SPI及相关GPIO；配置仍保留。所有图像回执state=commanded,physical_verified=false；没有MISO读回或屏幕在场检测，正常回执不能确认实际接线/图像。
+新增原子命令 `display.configure {panel,sck,mosi,cs,dc,rst,backlight,rotation,invert,brightness,persist?:bool}`，persist默认false：检查当前执行配置后，仅更新屏幕声明，保持原maintenance标志。persist=false只写RAM；persist=true额外保存此屏幕的参数，保留其他持久定义，不因未使用的历史舵机定义抢占当前GPIO。成功返回 `revision,config,persisted`，config为当前执行映射，revision为持久修订号。`config.get`分别提供持久config和当前session_config。旧 `config.apply`仍需维护，并按明确给出的完整批量配置检查整组互斥。
+
+display.begin显式初始化SPI、清黑屏。若本会话未声明屏幕但有持久定义，begin先按该定义申请并检查冲突；pages.show同样按需申请。其余绘图先要求begin。release/stop/维护关闭显示和背光，但在本会话保留声明；正常会话关闭或租约到期清除临时声明，持久定义保留。清理失败保留故障占用供重试，不能重新分配。所有图像回执state=commanded,physical_verified=false；没有MISO读回或屏幕在场检测，正常回执不能确认实际接线/图像。
+
+`display.unconfigure {persist?:bool}`新增原子删除，persist默认true：成功清理后删除当前屏幕声明；persist=true同时删除持久屏幕定义，并关闭不再匹配的开机页面策略。保留舵机和无关GPIO，保持原maintenance标志。用户显式启用pages.startup时会原子保存当前屏幕定义，以便开机按已连接屏幕恢复；裸板无需启用。
 
 ## 操作
 
@@ -25,17 +29,18 @@ display.begin显式初始化SPI和屏幕、清黑屏。其余绘图先要求begi
 - display.line {x0,y0,x1,y1,color} -> state,physical_verified。
 - display.brightness {percent:0..100} -> brightness,state,physical_verified。有BLK才支持。
 - display.release {} -> released:true，幂等，维护模式可用。
+- display.configure / display.unconfigure：见上，当前控制会话的原子声明/移除。
 
-坐标须为整数，落在当前可视范围；矩形须完整在屏内，w/h>0。color必须为整数RGB565。文字长度、UTF8合法性与控制字符需板端验证。只有本会话可操作；维护模式只允许release，其余硬件命令仍拒绝。begin失败释放已分配屏幕资源，状态driver_ok=false，返回HARDWARE_ERROR。失败清理不得阻止GPIO和舵机释放。
+坐标须为整数，落在当前可视范围；矩形须完整在屏内，w/h>0。color必须为整数RGB565。文字长度、UTF8合法性与控制字符需板端验证。只有本会话可操作；维护中允许原子配置、unconfigure和release，begin及绘图仍拒绝。begin失败释放已分配资源，driver_ok=false并返回HARDWARE_ERROR。失败清理不得阻止其余GPIO和舵机清理。
 
 ## SDK
 
-`robot.display.configure(panel='st7789_240x320', *, sck=4,mosi=5,cs=15,dc=7,rst=6,backlight=-1,rotation=1,invert=None,brightness=None)`读现有配置保留servos，在维护中保存屏幕配置并保持维护；默认invert按panel，brightness无BLK100、有BLK60。
+`robot.display.configure(panel='st7789_240x320', *, sck=4,mosi=5,cs=15,dc=7,rst=6,backlight=-1,rotation=1,invert=None,brightness=None)`在新能力下调用原子命令persist=true，保存明确屏幕参数并声明本会话屏幕；`display.set(...)`调用persist=false，并标记后续start初始化。默认invert按panel，brightness无BLK100、有BLK60。没有新能力的旧固件仍沿用维护+config.apply；旧固件的set会保存并预占历史映射，不能获得新自由度。
 
-`begin()`、`fill(color='black')`、`clear(color='black')`、`text(text, x=0,y=0,color='white')`、`rect(x,y,width,height,color='white',filled=False)`、`line(x0,y0,x1,y1,color='white')`、`brightness(percent)`、`release()`、`unconfigure()`（维护中删除display配置，保留servos，仍维护）。
+`begin()`、`fill(color='black')`、`clear(color='black')`、`text(text, x=0,y=0,color='white')`、`rect(x,y,width,height,color='white',filled=False)`、`line(x0,y0,x1,y1,color='white')`、`brightness(percent)`、`release()`签名保留；`unconfigure()`在新能力下走原子删除，旧固件仍维护中删除。
 
 SDK颜色接收常见名称black/white/red/green/blue/yellow/cyan/magenta、RGB565整数0..65535，或RGB三元组0..255转换为RGB565；拒绝bool/浮点/越界。SDK先检查capabilities.display，不支持则明确异常，不写配置。不改变现有led.color和led.set限幅。
 
-新短示例不覆盖用户01～08。独立_screen_settings.py集中panel与pins，_screen.py的connect_screen()调用connect、保存配置、显式退出维护、begin再yield，结束由现有会话清理。screen_colors.py、screen_text.py每文件约10～15行。文档明确运行表示已完成接线且会保存配置；一次连接一种屏幕，换屏断电，背光接法须按模块确认。
+portable示例直接导入ai_robot，不依赖项目配置窗口；[48_session_pins.py](../examples/portable/48_session_pins.py)说明不用屏幕时参考GPIO可作普通IO，并检查当前声明的双向冲突。历史quick学员实验不作为所有电脑的标准基线，不覆盖其接线或图形。一次连接一种屏幕，换屏断电，背光接法按模块确认。
 
 Hardware接口已定义于device_core.h：beginDisplay(DisplaySpec)、fillDisplay、textDisplay、rectDisplay、lineDisplay、brightnessDisplay、releaseDisplay。ESP驱动封装BoardDisplay，提供begin/fill/text/rect/line/brightness/release，参数与Hardware对应。release为幂等，尽力关闭/释放所有自己的GPIO，即使个别失败也继续清理；无物理反馈。

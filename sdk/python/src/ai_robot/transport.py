@@ -51,6 +51,10 @@ class SerialTransport:
             raise OSError("串口未完整写入请求；执行结果未知")
 
     def read(self, size: int, timeout: float) -> bytes:
+        if type(size) is not int or size < 0:
+            raise ValueError("size 必须为不小于 0 的整数")
+        if size == 0:
+            return b""
         # Reassigning timeout reconfigures an open Windows serial port, even
         # when the value is unchanged. Keep a stable, bounded read slice so
         # fragmented replies do not pay that cost for every 256-byte read.

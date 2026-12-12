@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-maker-robot"
-version = "0.18.0+wireless"
+version = "0.18.0+wireless.1"
 description = "Python SDK for the AI Maker ESP32-S3 teaching firmware and AI voice gateway"
 readme = "README.md"
 requires-python = ">=3.11"

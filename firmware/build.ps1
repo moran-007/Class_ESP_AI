@@ -38,7 +38,7 @@ $cdc = if ($Transport -eq 'native-usb') { 'cdc' } else { 'default' }
 $fqbn = "esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=$cdc,FlashSize=16M,PartitionScheme=fatflash,PSRAM=opi"
 $wirelessRoleNumber = switch ($WirelessRole) { 'master' { 1 } 'slave' { 2 } default { 0 } }
 $wirelessFlags = if ($WirelessRole -eq 'standalone') { '' } else { " -DAI_MAKER_WIRELESS_ROLE=$wirelessRoleNumber" }
-$compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin$wirelessFlags", '--library', $jsonLibrary.library.install_dir)
+$compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin -DAI_MAKER_SD_DMA_GUARD$wirelessFlags", '--build-property', 'compiler.c.elf.extra_flags=-Wl,--wrap=sdmmc_host_check_buffer_alignment', '--library', $jsonLibrary.library.install_dir)
 foreach ($directory in $displayLibraries) { $compileArguments += @('--library', $directory) }
 $compileArguments += (Join-Path $PSScriptRoot 'ai_maker_s3')
 & $ArduinoCli @compileArguments
@@ -60,7 +60,7 @@ $wirelessModes = @()
 if ($WirelessRole -ne 'standalone') { $wirelessModes = @('espnow', 'lan') }
 $manifest = [ordered]@{
     firmware_family = 'ai-maker-s3'
-    firmware_version = '0.11.0-dev.6'
+    firmware_version = '0.11.0-dev.7'
     protocol_version = 1
     fqbn = $fqbn
     core_version = '3.3.12'
@@ -77,6 +77,7 @@ $manifest = [ordered]@{
     merged_blank_board_only = $true
     ota_transfer_implemented = $false
     hardware_tested = $false
+    sdmmc_dma_address_guard = $true
     artifacts = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'ai_maker_s3.ino*.bin' | ForEach-Object {
         [ordered]@{name=$_.Name; bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     })

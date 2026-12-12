@@ -1,9 +1,37 @@
 # 更新记录
 
+## 0.18.0+wireless.1 — 分支固件与配套 SDK
+
+保留编译时主从角色，加入会话引脚声明、SDMMC 文件功能和相关 SDK 兼容调整。
+
+本提交在 AI 实验室同步提交之后，便于分别比较固件和电脑端实验行为。
+
 ## 0.18.0+wireless — AI 实验室同步
 
 - 加入十二个 AI 课堂、视觉模型、训练工具及 22 个示例。
 - 沿用本分支设备接口，板端调用继续按固件能力判定。
+
+## SD 测试文件、媒体显示与 PCB 引脚说明（本次未发布扩展）
+
+- 在原只读probe之外增加独立的 `sd_files` 能力与 `mount/create_test_directory/write_bytes/write_text/read_bytes/read_text/list_files/abort_upload` 接口。文件操作限 `/ai_maker_test` 命名空间，只向本次会话新建目录独占创建文件；文件上限1MiB、分块768字节、提交校验长度与CRC32，不覆盖、不删除、不格式化、不开放任意整卡路径。失败关闭上传并保留部分文件，动作不自动重发。
+- 文件操作/清理观察到CD拔卡后锁存NO_CARD，插回也不继续旧挂载，需release后重新mount。隔离旧挂载事务，避免关闭时把旧FAT元数据写向替换卡；旧卡上下文只消费一次，VFS/主机/GPIO分阶段清理，失败保留owner，release耗时同样补偿租约。这不是热插拔无损、掉电恢复或未观察瞬间拔插的保证，不增加现场拔插/复用试验。
+- 新增portable31和硬件06媒体测试：写入彩色BMP、中文UTF-8 TXT、短WAV，读回SHA256比较，通过电脑中继与现有TFT接口显示图片、文字及音频元数据；不依赖Pillow，不执行当前PCB Codec播声，不声明脱机播放。沿用当前PCB固定SD/TFT接线，资产留卡，卸载失败保留引脚声明。
+- 新增 [PCB引脚占用与复用说明](docs/PCB引脚占用与复用说明.md)，区分固定铜线、芯片内部路由和软件owner；SD/屏幕/I²S/I²C复用仅做可行性判断，不进行1位/SPI切换或release后改GPIO试验。同步指南、完整API、协议和入口索引；实现、自动化、目标编译、实板回执及人工显示的分阶段结果见 [验证记录](docs/verification.md)。未发布。
+
+<!-- sd-integration:changelog:begin -->
+## SDMMC 只读探测（本次未发布扩展）
+
+- 从参考项目提取当前PCB的四位SDMMC默认接线：CLK1、CMD8、D0=13、D1=2、D2=9、D3=12、低有效CD5，默认20MHz；同步记录当前TFT/I²S接线，不把旧PCB示例当作当前测试基线。
+- 增加 `robot.sd.probe/status/release` 与 `sd_probe` 能力：卡初始化、物理容量、DMA内存首扇区读取及CRC32、故障后资源释放；probe不挂载文件系统、不写卡/格式化/NVS。无卡及驱动失败返回诊断报告，检查read_ok和cleanup_ok；此probe-only阶段不提供文件API，`sd_files=false`，后续文件扩展另以上节能力声明。
+- 增加可复制portable30与硬件测试入口，更新固定开发指南、完整API手册、接线、协议和验证状态。保留各分支既有版本与用户实验接线；主分支优先检查，其他分支适配状态、自动化/目标编译和实物确认分别见 [验证记录](docs/verification.md#sdmmc-只读探测本次未发布扩展)。本次未发布，未以参考项目历史实测代替当前固件验收。
+<!-- sd-integration:changelog:end -->
+
+## 未发布 — 主分支会话引脚同步（SDK0.12.0.dev6 / 固件0.11.0-dev.7）
+
+- 保存定义不预占新程序引脚；set仅声明当前会话，configure显式额外保存，config.get分离config与session_config，录制取实际声明。冲突先检查、不停无关输出，close/租约成功清理后释放声明。
+- 保留独立无线角色、配对、远端屏幕与连接灯；系统指示GPIO按实际声明仲裁，不让惰性调用抢占。status.display增加claimed区分保存参考与当前占脚。
+- 新48会话引脚例程避免29编号冲突；同时沿用串口read(0)、01只读与18显式配网修正。主工作树及学生tests/quick不变，未提交、推送、烧录或发布。规则/限制及验证见[同步说明](docs/主分支引脚规则同步.md)。
+
 
 ## 未发布 — 连接灯自选颜色（SDK0.12.0.dev5 / 固件0.11.0-dev.6）
 

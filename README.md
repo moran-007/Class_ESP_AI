@@ -1,6 +1,8 @@
 # AI小创客本地固件与Python SDK
 
-本分支 SDK **0.18.0+wireless** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [本分支安装与使用](docs/AI实验室分支使用说明.md)。
+本分支 SDK **0.18.0+wireless.1** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [本分支安装与使用](docs/AI实验室分支使用说明.md)。
+
+本轮当前版本为 **SDK0.12.0.dev6 / 多设备固件0.11.0-dev.7**，同步主分支按当前程序申请引脚的规则，保留既有无线角色、配对和连接灯。新例程[48会话引脚](examples/portable/48_session_pins.py)、[迁移说明](docs/主分支引脚规则同步.md)与[验证结果](docs/verification.md)。以下dev.6等段落为原版本历史，本轮未烧录、提交或发布。
 
 本分支为 **SDK 0.12.0.dev5 / 固件 0.11.0-dev.6** 的多设备开发版本，增加[持续互通指示灯](examples/portable/41_wireless_indicator.py)，支持两块同款 S3 的 ESP-NOW 或路由器局域网 UDP 主从实验。可用 `从机.pages.show/text` 切换已有页面、更新文字，或 `从机.display.text` 直接绘字，见[无线屏幕示例](examples/portable/40_wireless_screen.py)。当前LAN使用v2，两板须同步升级；ESP-NOW保留v1。保留 `NOW`、`ip1`～`ip16`、`配对码`、`配对` 和 `从机(编号)` 简写；编号只预留未来配置，现固件一次仍只控制一个从机。见[测试入口](tests/wireless/README.md)和[完整步骤](docs/多设备无线主从测试.md)。原教学内容保存在 `main` 提交 `3e239f3`（SDK 0.11.0 / 固件 0.10.0）；公开下载不包含本分支的新通信能力，实物结果与软件回执分别记录。
 
