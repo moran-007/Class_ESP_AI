@@ -20,6 +20,7 @@ class BoardWireless {
   bool publishEvent(const std::string& name, const std::string& data, uint32_t& sequence, std::string& error);
   std::string readEvents(int limit);
   bool usesEspNow() const;
+  bool requiresAwakeRadio() const;
  private:
   struct Impl;
   Impl* impl_ = nullptr;

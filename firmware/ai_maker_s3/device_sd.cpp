@@ -40,7 +40,7 @@ void DeviceCore::writeSdInfo(JsonObject target) const {
   auto p = target["pins"].to<JsonObject>();
   p["clk"] = sd_spec_.clk; p["cmd"] = sd_spec_.cmd; p["d0"] = sd_spec_.d0;
   p["d1"] = sd_spec_.d1; p["d2"] = sd_spec_.d2; p["d3"] = sd_spec_.d3; p["cd"] = sd_spec_.cd;
-  target["frequency_khz"] = sd_spec_.frequency_khz; target["bus_width"] = 4;
+  target["frequency_khz"] = sd_spec_.frequency_khz; target["bus_width"] = sd_spec_.bus_width;
   target["filesystem_mounted"] = sd_report_.filesystem_mounted; target["physical_verified"] = false;
 }
 
@@ -56,30 +56,38 @@ void DeviceCore::dispatchSd(const std::string& op, JsonObjectConst args, JsonDoc
     }
     writeSdInfo(response["data"].as<JsonObject>()); return;
   }
-  if (op != "sd.probe" && op != "sd.mount") return dispatchSdFiles(op, args, response);
+  const bool onboard = op == "sd.onboard.probe";
+  if (onboard && !onboardCamera())
+    return fail(response, "UNSUPPORTED_CAPABILITY", "Use the N16R8 CAM board profile");
+  if (op != "sd.probe" && op != "sd.mount" && !onboard) return dispatchSdFiles(op, args, response);
   if (op == "sd.mount" && !hardware_.sdFilesAvailable())
     return fail(response, "UNSUPPORTED_CAPABILITY", "SD filesystem operations are unavailable");
   if (storage_fault_) return fail(response, "STORAGE_ERROR", "Repair teaching configuration before hardware tests");
-  const char* names[] = {"clk", "cmd", "d0", "d1", "d2", "d3", "cd", "frequency_khz"};
-  if (args.size() != 8) return fail(response, "INVALID_ARGUMENT", "SD probe requires seven GPIOs and frequency_khz");
-  for (const auto* name : names) if (!args[name].is<int>() || args[name].is<bool>())
-    return fail(response, "INVALID_ARGUMENT", "SD pins and frequency_khz must be integers");
-  SdSpec next;
-  next.clk = args["clk"]; next.cmd = args["cmd"]; next.d0 = args["d0"]; next.d1 = args["d1"];
-  next.d2 = args["d2"]; next.d3 = args["d3"]; next.cd = args["cd"]; next.frequency_khz = args["frequency_khz"];
+  SdSpec next = camSdSpec();
+  if (onboard) {
+    if (!empty(args)) return fail(response, "INVALID_ARGUMENT", "Onboard SD probe takes no arguments");
+  } else {
+    const char* names[] = {"clk", "cmd", "d0", "d1", "d2", "d3", "cd", "frequency_khz"};
+    if (args.size() != 8) return fail(response, "INVALID_ARGUMENT", "SD probe requires seven GPIOs and frequency_khz");
+    for (const auto* name : names) if (!args[name].is<int>() || args[name].is<bool>())
+      return fail(response, "INVALID_ARGUMENT", "SD pins and frequency_khz must be integers");
+    next = {args["clk"].as<int>(), args["cmd"].as<int>(), args["d0"].as<int>(), args["d1"].as<int>(),
+            args["d2"].as<int>(), args["d3"].as<int>(), args["cd"].as<int>(), args["frequency_khz"].as<int>(), 4};
+  }
   if (next.frequency_khz < 400 || next.frequency_khz > 20000)
     return fail(response, "INVALID_ARGUMENT", "SD frequency must be 400..20000 kHz");
   const auto signals = pins(next);
   for (size_t i = 0; i < signals.size(); ++i) {
     const int pin = signals[i];
-    if (i == 6 && pin == -1) continue;
-    if (!validPin(pin) || reservedPin(pin)) return fail(response, "INVALID_ARGUMENT", "SD GPIO is invalid or reserved");
+    if (pin == -1 && (i == 6 || onboard)) continue;
+    if (!validPin(pin) || activeCameraPin(pin) || (pinReserved(pin) && !(onboard && activeOnboardSdPin(pin))))
+      return fail(response, "INVALID_ARGUMENT", "SD GPIO is invalid or reserved");
     for (size_t j = 0; j < i; ++j) if (pin == signals[j])
       return fail(response, "INVALID_ARGUMENT", "SD signals must use distinct GPIOs");
   }
   if (sd_claimed_) return fail(response, "RESOURCE_CONFLICT", "Release failed SD resources with sd.release before probing");
   for (int pin : signals) {
-    if (pin < 0) continue;
+    if (pin < 0 || (onboard && activeOnboardSdPin(pin))) continue;
     const auto owner = pinOwner(pin);
     if (!owner.empty()) {
       const auto message = "SD GPIO " + std::to_string(pin) + " is claimed by " + owner;

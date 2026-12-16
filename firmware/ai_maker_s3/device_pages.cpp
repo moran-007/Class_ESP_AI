@@ -111,7 +111,7 @@ bool DeviceCore::showPage(const std::string& id, bool standalone) {
 }
 
 bool DeviceCore::resumeDefaultPage() {
-  if (reset_pending_) return true;
+  if (reset_pending_ || (!camera_display_host_.empty() && saved_display_.enabled)) return true;
   if (maintenance_ || storage_fault_ || !session_.empty() || program_context_active_ || program_boot_pending_ || !page_settings_.startup_enabled) return true;
   if (!claimSavedDisplay(page_error_)) return false;
   page_text_overrides_.clear();

@@ -622,7 +622,8 @@ class Programs:
         'display.text', 'display.rect', 'display.line', 'display.brightness', 'display.release'))
     _READONLY = frozenset(('device.info', 'device.status', 'config.get', 'pins.list',
         'program.info', 'program.download', 'pages.info', 'audio.info', 'wifi.status',
-        'clock.status', 'sd.status', 'session.heartbeat', 'session.close'))
+        'clock.status', 'sd.status', 'camera.config.get', 'web.status', 'web.dashboard.get',
+        'session.heartbeat', 'session.close'))
 
     def __init__(self, robot):
         self._robot = robot

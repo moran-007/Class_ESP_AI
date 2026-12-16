@@ -46,7 +46,10 @@ bool completeRecord(const std::string& source) {
 
 bool DeviceCore::validateProgram(const std::string& source, ProgramModel& out, std::string& error) const {
   ProgramModel candidate;
-  if (!parseProgram(source, candidate, error)) return false;
+  std::bitset<49> reserved;
+  if (kUnifiedBoard)
+    for (size_t pin = 0; pin < reserved.size(); ++pin) reserved.set(pin, pinReserved(static_cast<int>(pin)));
+  if (!parseProgram(source, candidate, error, reserved)) return false;
   JsonDocument config;
   if (deserializeJson(config, candidate.config_json)) { error = "Invalid program configuration"; return false; }
   std::array<ServoSpec, kMaxServos> servos{}; size_t count = 0; DisplaySpec display;

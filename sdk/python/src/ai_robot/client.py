@@ -24,6 +24,8 @@ from .wifi import Wifi
 from .voice import RobotVoice
 from .clock import Clock
 from .sd import Sd
+from .camera import Camera, _DISPLAY_SPI_CLOCKS
+from .web import Web
 from .wireless import Wireless
 from .led_colors import _named_rgb, _rgb_channels
 
@@ -32,7 +34,8 @@ PROTOCOL_VERSION = 1
 FAMILY = "ai-maker-s3"
 READ_ONLY_OPS = frozenset({"device.info", "device.status", "pins.list", "config.get",
                            "program.info", "pages.info", "audio.info", "wifi.status", "clock.status", "sd.status",
-                           "wireless.status", "wireless.events"})
+                           "wireless.status", "wireless.events", "camera.web.status", "camera.config.get", "camera.sensor.get",
+                           "camera.display.status", "web.status", "web.dashboard.get"})
 
 
 def _integer(value: int, label: str, minimum: int, maximum: int) -> int:
@@ -104,6 +107,7 @@ class Robot:
         self.wifi = Wifi(self)
         self.clock = Clock(self)
         self.sd = Sd(self)
+        self.camera = Camera(self)
         self.wireless = Wireless(self)
         self.web = _Unavailable("student_web")
         self.ai = RobotVoice(self)
@@ -113,6 +117,8 @@ class Robot:
                 raise ProtocolError("连接的设备不是兼容的 ai-maker-s3 协议 v1 固件")
             if not isinstance(self._info.get("boot_id"), str) or not self._info["boot_id"]:
                 raise ProtocolError("设备未提供有效 boot_id")
+            if self._info.get("capabilities", {}).get("web_dashboard") is True:
+                self.web = Web(self)
             if self._read_only:
                 return
             opened = self._request("session.open")
@@ -873,6 +879,22 @@ class _Display:
                 or result.get("cleared") is not True or result.get("state") != "commanded"
                 or result.get("physical_verified") is not False):
             raise ProtocolError("屏幕旋转回执无效；动作可能已执行，请查询状态，不会自动重发")
+        return result
+
+    def benchmark_spi(self, spi_hz: int) -> dict[str, Any]:
+        """Time local full-screen RGB565 writes after display.begin()."""
+        self._check()
+        if self._robot._info.get("capabilities", {}).get("display_spi_benchmark") is not True:
+            raise UnsupportedCapability("当前固件未声明 display_spi_benchmark 能力")
+        if type(spi_hz) is not int or spi_hz not in _DISPLAY_SPI_CLOCKS:
+            raise ValueError("spi_hz 须为 8000000、12000000 或 15000000")
+        if spi_hz == 15_000_000 and self._robot._info.get("capabilities", {}).get("display_spi_15mhz") is not True:
+            raise UnsupportedCapability("当前固件未声明 display_spi_15mhz 能力")
+        result = self._robot._request("display.benchmark_spi", {"spi_hz": spi_hz})
+        if (result.get("spi_hz") != spi_hz or result.get("physical_verified") is not False
+                or any(type(result.get(name)) is not int or result[name] <= 0
+                       for name in ("width", "height", "frames", "write_us"))):
+            raise ProtocolError("屏幕 SPI 测速回执无效")
         return result
 
     def fill(self, color="black") -> dict[str, Any]:

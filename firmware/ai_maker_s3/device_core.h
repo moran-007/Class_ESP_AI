@@ -9,9 +9,13 @@
 #include "sd_types.h"
 #include "sd_file_types.h"
 #include "program_model.h"
+#include "camera_types.h"
+#include "camera_display.h"
+#include "web_dashboard.h"
 
 namespace ai_maker {
 
+inline constexpr char kUnifiedFirmwareVersion[] = "0.12.0-dev.20";
 constexpr uint32_t kLeaseMs = 6000;
 constexpr size_t kMaxLine = 4096;
 constexpr size_t kMaxStateBytes = 4096;
@@ -82,6 +86,8 @@ class Hardware {
   virtual bool rectDisplay(int, int, int, int, uint16_t, bool) { return false; }
   virtual bool lineDisplay(int, int, int, int, uint16_t) { return false; }
   virtual bool bitmapDisplay(int, int, int, int, const uint16_t*) { return false; }
+  virtual bool videoDisplay(int, int, int, int, uint16_t*, uint32_t) { return false; }
+  virtual bool benchmarkDisplaySpi(uint32_t, DisplaySpiBenchmark&) { return false; }
   virtual bool brightnessDisplay(int) { return false; }
   virtual bool rotationDisplay(int) { return false; }
   virtual bool releaseDisplay() { return true; }
@@ -94,6 +100,35 @@ class Hardware {
   virtual bool stopAudioIO() { return true; }
   virtual bool releaseAudio() { return true; }
   virtual bool sdAvailable() const { return false; }
+  virtual const char* captureCamera(CameraFormat, CameraFrame&) { return "UNSUPPORTED_CAPABILITY"; }
+  virtual bool releaseCamera() { return true; }
+  virtual const char* startCameraWifi(CameraFormat, std::string&, uint16_t&) { return "UNSUPPORTED_CAPABILITY"; }
+  virtual bool stopCameraWifi() { return true; }
+  virtual bool loadCameraWebEnabled() { return true; }
+  virtual bool saveCameraWebEnabled(bool) { return false; }
+  virtual const char* startCameraWeb(const std::string&) { return "UNSUPPORTED_CAPABILITY"; }
+  virtual bool cameraWebReceiving(uint32_t) const { return false; }
+  virtual std::string loadCameraConfig() { return {}; }
+  virtual bool saveCameraConfig(const std::string&) { return false; }
+  virtual uint16_t loadCameraSensorPid() { return 0; }
+  virtual bool saveCameraSensorPid(uint16_t) { return false; }
+  virtual void applyCameraConfig(const CameraConfig&) {}
+  virtual std::string loadCameraDisplay() { return {}; }
+  virtual bool saveCameraDisplay(const std::string&) { return false; }
+  virtual bool startCameraDisplay(const std::string&, CameraFormat, int, int, bool) { return false; }
+  virtual void stopCameraDisplay() {}
+  virtual CameraDisplayFrame takeCameraDisplayFrame() { return {}; }
+  virtual void returnCameraDisplayFrame() {}
+  virtual CameraDisplayFeed cameraDisplayFeed() const { return {}; }
+  virtual std::string loadDashboard() { return {}; }
+  virtual bool saveDashboard(const std::string&) { return false; }
+  virtual std::string loadDashboardAccess() { return {}; }
+  virtual bool saveDashboardAccess(const std::string&) { return false; }
+  virtual const char* startDashboard(const std::string&) { return "UNSUPPORTED_CAPABILITY"; }
+  virtual bool stopDashboard() { return true; }
+  virtual void enableDashboardCamera(bool) {}
+  virtual void publishDashboard(const std::string&, const std::string&, const std::string&) {}
+  virtual DashboardRequest readDashboardRequest() { return {}; }
   virtual uint32_t monotonicMs() const { return 0; }
   virtual SdSnapshot probeSd(const SdSpec&) { return {}; }
   virtual bool releaseSd() { return true; }
@@ -192,7 +227,7 @@ class DeviceCore {
   bool audio_cleanup_fault_ = false;
   bool audio_recording_ = false, audio_playing_ = false;
   uint32_t audio_read_bytes_ = 0, audio_written_bytes_ = 0;
-  SdSpec sd_spec_;
+  SdSpec sd_spec_ = kOnboardCamera ? camSdSpec() : SdSpec{};
   SdSnapshot sd_report_;
   bool sd_claimed_ = false;
   ProgramModel program_;
@@ -295,6 +330,7 @@ class DeviceCore {
                         const DisplaySpec& display, const PageSettings* pages = nullptr) const;
   void dispatchDisplay(const std::string& op, JsonObjectConst args, JsonDocument& response);
   DisplaySpec effectiveDisplaySpec() const;
+  static void displaySize(const DisplaySpec&, int& width, int& height);
   void dispatchPages(const std::string& op, JsonObjectConst args, JsonDocument& response);
   void writePagesInfo(JsonObject target) const;
   bool loadPagesState(JsonObjectConst state, int version);
@@ -312,6 +348,52 @@ class DeviceCore {
   void writeSdInfo(JsonObject target) const;
   void dispatchSd(const std::string& op, JsonObjectConst args, JsonDocument& response);
   void dispatchSdFiles(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  void dispatchCamera(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  bool releaseCameraDevice();
+  bool cameraEnabled() const { return camera_config_.profile != CameraProfile::None; }
+  bool onboardCamera() const { return camera_config_.profile == CameraProfile::Onboard; }
+  bool activeCameraPin(int pin) const;
+  bool activeOnboardSdPin(int pin) const { return onboardCamera() && pin >= 38 && pin <= 40; }
+  bool pinReserved(int pin) const;
+  bool cameraConfigCompatible(const CameraConfig&, std::string&);
+  void loadCameraConfig();
+  void dispatchCameraConfig(const std::string&, JsonObjectConst, JsonDocument&);
+  void dispatchCameraSensor(const std::string&, JsonObjectConst, JsonDocument&);
+  CameraConfig camera_config_;
+  std::string camera_config_error_;
+  CameraFrame camera_frame_;
+  uint32_t camera_frame_id_ = 0;
+  bool camera_wifi_active_ = false;
+  bool camera_web_active_ = false;
+  bool camera_web_green_ = false;
+  bool camera_web_enabled_ = true;
+  std::string camera_web_ip_;
+  const char* camera_web_error_ = "";
+  uint32_t camera_web_attempt_ms_ = 0;
+  void tickCameraWeb(uint32_t now_ms);
+  void updateCameraWebLed(bool active, uint32_t now_ms);
+  std::string camera_display_host_;
+  CameraFormat camera_display_format_ = CameraFormat::Jpeg;
+  const char* camera_display_error_ = "";
+  bool camera_display_active_ = false, camera_display_mirror_x_ = false;
+  uint32_t camera_display_attempt_ms_ = 0, camera_display_drawn_ = 0;
+  uint32_t camera_display_spi_hz_ = kTftSpiHz;
+  uint64_t camera_display_draw_total_ms_ = 0;
+  CameraDisplayFrame camera_display_last_;
+  uint32_t effectiveCameraDisplaySpiHz() const;
+  void loadCameraDisplay();
+  void tickCameraDisplay(uint32_t now_ms);
+  void writeCameraDisplay(JsonObject) const;
+  void dispatchCameraDisplay(const std::string&, JsonObjectConst, JsonDocument&);
+  void loadDashboard();
+  void tickDashboard(uint32_t);
+  void dispatchDashboard(const std::string&, JsonObjectConst, JsonDocument&);
+  bool saveDashboard(JsonObjectConst);
+  bool dashboard_enabled_ = true, dashboard_active_ = false;
+  uint32_t dashboard_attempt_ms_ = 0;
+  uint32_t dashboard_publish_ms_ = 0;
+  std::string dashboard_ip_, dashboard_error_, dashboard_token_, dashboard_layout_, dashboard_result_;
+  std::string dashboard_published_;
   void loadProgram();
   void writeProgramInfo(JsonObject target) const;
   void dispatchProgram(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);

@@ -28,6 +28,11 @@ class BoardDisplay {
   bool rect(int x, int y, int width, int height, uint16_t color, bool filled);
   bool line(int x0, int y0, int x1, int y1, uint16_t color);
   bool image(int x, int y, int width, int height, const uint16_t* pixels);
+#ifdef AI_MAKER_UNIFIED_BOARD
+  bool video(int x, int y, int width, int height, uint16_t* pixels, uint32_t spi_hz,
+             uint32_t* actual_spi_hz = nullptr);
+  bool benchmarkSpi(uint32_t spi_hz, DisplaySpiBenchmark& result);
+#endif
   bool brightness(int percent);
   bool release();
 

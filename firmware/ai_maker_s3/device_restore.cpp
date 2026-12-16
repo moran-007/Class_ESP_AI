@@ -19,6 +19,11 @@ void DeviceCore::dispatchRestore(JsonObjectConst args, JsonDocument& response) {
   reset_pending_ = true;
   if (!stopOutputs())
     return reject("HARDWARE_ERROR", "Outputs could not be released; user data was not erased");
+  if (kUnifiedBoard && dashboard_active_) {
+    if (!hardware_.stopDashboard())
+      return reject("HARDWARE_ERROR", "Dashboard could not be stopped; user data was not erased");
+    dashboard_active_ = false;
+  }
   if (hardware_.wifiAvailable() && !hardware_.stopWifi())
     return reject("HARDWARE_ERROR", "Wi-Fi could not be stopped; user data was not erased");
   wifi_connecting_ = wifi_retry_ = false; wifi_ip_.clear();

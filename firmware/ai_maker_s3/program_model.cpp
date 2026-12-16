@@ -92,6 +92,7 @@ struct Compiler {
   JsonObjectConst config;
   ProgramModel& model;
   std::string& error;
+  const std::bitset<49>& reserved;
   size_t nodes = 0;
 
   bool fail(const char* message) { error = message; return false; }
@@ -118,7 +119,8 @@ struct Compiler {
   bool pin(JsonVariantConst value, bool adc = false) const {
     if (!number(value, 0, 48)) return false;
     const int p = value.as<int>();
-    return DeviceCore::validPin(p) && !DeviceCore::reservedPin(p) && !mappedPin(p) && (!adc || DeviceCore::adcPin(p));
+    return DeviceCore::validPin(p) && !DeviceCore::reservedPin(p) && !reserved.test(p) &&
+        !mappedPin(p) && (!adc || DeviceCore::adcPin(p));
   }
   JsonObjectConst servo(JsonVariantConst device) const {
     if (!name(device)) return {};
@@ -290,7 +292,8 @@ struct Compiler {
 };
 }  // namespace
 
-bool parseProgram(const std::string& source, ProgramModel& output, std::string& error) {
+bool parseProgram(const std::string& source, ProgramModel& output, std::string& error,
+                  const std::bitset<49>& reserved) {
   error.clear();
   if (source.empty() || source.size() > kMaxProgramBytes || source.find('\0') != std::string::npos || !oneObject(source)) {
     error = "Program must be a single bounded JSON object"; return false;
@@ -313,7 +316,7 @@ bool parseProgram(const std::string& source, ProgramModel& output, std::string& 
   ProgramModel candidate;
   candidate.schema_version = version;
   candidate.canonical = json(root); candidate.config_json = json(root["config"]);
-  Compiler compiler{root["config"].as<JsonObjectConst>(), candidate, error};
+  Compiler compiler{root["config"].as<JsonObjectConst>(), candidate, error, reserved};
   if (version == 2 && (!compiler.variables(root["variables"].as<JsonArrayConst>()) ||
                        !compiler.pages(root["pages"].as<JsonArrayConst>()))) return false;
   if (!compiler.steps(root["steps"].as<JsonArrayConst>(), 0, false)) return false;

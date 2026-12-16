@@ -8,7 +8,10 @@ namespace ai_maker {
 struct SdSpec {
   int clk = 1, cmd = 8, d0 = 13, d1 = 2, d2 = 9, d3 = 12, cd = 5;
   int frequency_khz = 20000;
+  int bus_width = 4;
 };
+
+constexpr SdSpec camSdSpec() { return {39, 38, 40, -1, -1, -1, -1, 10000, 1}; }
 
 struct SdSnapshot {
   bool tested = false;

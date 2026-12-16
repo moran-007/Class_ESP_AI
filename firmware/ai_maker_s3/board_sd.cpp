@@ -23,6 +23,12 @@ bool validPin(int pin) {
 
 bool valid(const SdSpec& spec) {
   if (spec.frequency_khz < 400 || spec.frequency_khz > 20000) return false;
+  if (spec.bus_width == 1) {
+    const auto onboard = camSdSpec();
+    return spec.clk == onboard.clk && spec.cmd == onboard.cmd && spec.d0 == onboard.d0 &&
+           spec.d1 == -1 && spec.d2 == -1 && spec.d3 == -1 && spec.cd == -1;
+  }
+  if (spec.bus_width != 4) return false;
   const int pins[] = {spec.clk, spec.cmd, spec.d0, spec.d1, spec.d2, spec.d3, spec.cd};
   for (size_t i = 0; i < 7; ++i) {
     if (i == 6 && pins[i] == -1) continue;
@@ -105,7 +111,8 @@ SdSnapshot BoardSd::probe(const SdSpec& spec) {
   }
   host_owned_ = true;
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-  host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_DEINIT_ARG;
+  host.flags = (spec.bus_width == 1 ? SDMMC_HOST_FLAG_1BIT : SDMMC_HOST_FLAG_4BIT) |
+               SDMMC_HOST_FLAG_DEINIT_ARG;
   host.max_freq_khz = spec.frequency_khz;
   sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
   slot.clk = static_cast<gpio_num_t>(spec.clk);
@@ -116,7 +123,7 @@ SdSnapshot BoardSd::probe(const SdSpec& spec) {
   slot.d3 = static_cast<gpio_num_t>(spec.d3);
   slot.d4 = slot.d5 = slot.d6 = slot.d7 = static_cast<gpio_num_t>(-1);
   slot.cd = slot.wp = static_cast<gpio_num_t>(-1);
-  slot.width = 4;
+  slot.width = spec.bus_width;
   // Match the reference project's SD_MMC default slot flags. Do not change
   // bus pullups here; the separate active-LOW CD input was configured above.
   slot.flags = 0;

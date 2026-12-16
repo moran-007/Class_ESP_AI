@@ -1,7 +1,7 @@
 #pragma once
 #include "gpio.h"
 #include <cstdint>
-constexpr uint32_t SDMMC_HOST_FLAG_4BIT = 2, SDMMC_HOST_FLAG_DEINIT_ARG = 32;
+constexpr uint32_t SDMMC_HOST_FLAG_1BIT = 1, SDMMC_HOST_FLAG_4BIT = 2, SDMMC_HOST_FLAG_DEINIT_ARG = 32;
 struct sdmmc_command_t {};
 struct sdmmc_host_t {
   uint32_t flags;

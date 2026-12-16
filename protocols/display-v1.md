@@ -33,6 +33,10 @@ display.begin显式初始化SPI、清黑屏。若本会话未声明屏幕但有�
 
 坐标须为整数，落在当前可视范围；矩形须完整在屏内，w/h>0。color必须为整数RGB565。文字长度、UTF8合法性与控制字符需板端验证。只有本会话可操作；维护中允许原子配置、unconfigure和release，begin及绘图仍拒绝。begin失败释放已分配资源，driver_ok=false并返回HARDWARE_ERROR。失败清理不得阻止其余GPIO和舵机清理。
 
+### SPI 写屏测速
+
+`display.benchmark_spi` 在 USB 控制会话、`display.begin` 成功后接收整数 `spi_hz`，并连续写入 6 帧全屏 RGB565 彩条。ST7735 支持 `8000000`，ST7789 支持 `8000000` 和 `12000000`，dev.20 声明 `display_spi_15mhz=true` 时另支持 `15000000`。返回请求值 `spi_hz`、宽高、`frames` 和累计写入时间 `write_us`。dev.20 的 `actual_spi_hz` 按事务中的 SPI 分频换算。非法档位返回 `INVALID_ARGUMENT`，Program 占用时为 `RESOURCE_CONFLICT`，驱动写屏失败为 `HARDWARE_ERROR`。回执 `physical_verified=false`。
+
 ## SDK
 
 `robot.display.configure(panel='st7789_240x320', *, sck=4,mosi=5,cs=15,dc=7,rst=6,backlight=-1,rotation=1,invert=None,brightness=None)`在新能力下调用原子命令persist=true，保存明确屏幕参数并声明本会话屏幕；`display.set(...)`调用persist=false，并标记后续start初始化。默认invert按panel，brightness无BLK100、有BLK60。没有新能力的旧固件仍沿用维护+config.apply；旧固件的set会保存并预占历史映射，不能获得新自由度。

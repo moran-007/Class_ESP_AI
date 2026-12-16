@@ -118,3 +118,14 @@ dev.6已完成两板app-only升级/校验、自选黄/紫、32轮交互、重启
 44新增方向命令需 SDK0.13.0.dev1 / 两板同BIN固件0.12.0-dev.1 和双方 `display_rotation` 能力：`/p` 使用顶部 `PORTRAIT_ROTATION=0`、`/l` 使用 `LANDSCAPE_ROTATION=3`，均可按安装朝向修改；`/r0`～`/r3`直接指定方向，`/r`查询。切换后重画最后成功文字；`--rotation 0` 可选初始方向，省略时保留保存方向并兼容原文字能力。ST7789 240×320的0/2为240×320、1/3为320×240；ST7735S仍支持0/2 128×160、1/3 160×128。切换清屏、不自动重排，不写保存方向/页面/Program，退出使用保存方向，默认页按原启用策略决定。
 
 当前COM4实际屏幕由用户说明为ST7789 240×320 7针，本地另行保存了正确面板/invert=True/默认方向3，原引脚与亮度60保持（revision29）；用户确认竖0正常、横1倒置、横3朝向正确。因此本屏 `/p`、`/l` 默认0/3，省略 `--rotation` 下次直接使用正确横屏。型号并非自动检测，首轮ST7735S profile的回执不是实物尺寸识别。旧160×128页面/Program字节与策略保留，不缩放、不改Program自带映射；本轮只实时Python控制。实物确认单列且physical_verified=False不变，见[本轮验证](../../docs/verification.md)与[完整合同](../../docs/分布式控制.md#运行时横竖屏与44交互命令)。
+- [52_board_camera.py](52_board_camera.py) 使用专用 CAM 固件取图，在电脑预览并通过 GPIO48 显示通信状态。
+- [53_camera_web.py](53_camera_web.py) 查询 CAM 板的脱机网页地址，或通过 USB 保存开关。默认查询只读。
+- [54_board_web.py](54_board_web.py) 查询通用 N16R8 板的 IP，配置相机引脚、网页布局和浏览器编辑权限。默认查询只读。
+- [55_camera_relay.py](55_camera_relay.py) 在电脑解码 CAM 的 RGB565 帧，通过本机网页输出连续 PNG 和单张图。Wi-Fi 路径可用 `--photo` 保存指定尺寸的照片，全程使用 Python 标准库。USB 预览使用当前 SDK。
+- [56_ov3660_test.py](56_ov3660_test.py) 检查 OV3660 的 PID、JPEG 和 RGB565，支持 USB 或 Wi-Fi 取帧及 PNG 样张。通过例程 54 的 `--sensor ov3660` 可在通用固件上另行保存型号预设。
+
+通用固件 dev.13 可先用 54 查询板载 IP，再打开网页直接从相机组件选择 JPEG 或 RGB565。使用 `56_ov3660_test.py --transport wifi --format jpeg --count 5` 可在 USB 控制会话中测试原生 JPEG 连续回传。 [板载 JPEG 预览](../../docs/CAM视觉节点.md#网页-jpeg-预览)
+
+- [57_camera_jpeg_photo.py](57_camera_jpeg_photo.py) 从 dev.14 的板载 IP 下载选定分辨率的原生 JPEG，用 Pillow 校验图片的实际像素尺寸。可用 `--camera-ip` 取帧或通过 USB 只读查询地址。 [可选档位](../../docs/CAM视觉节点.md#高帧率预览与分档下载)
+- [58_camera_display.py](58_camera_display.py) 用接收板的 USB 串口保存 CAM 板 IPv4 与 JPEG 或 RGB565，支持只读查询和定时测量刷屏帧数。dev.16 可加 `--mirror-x` 校正左右镜像。可用 `--benchmark` 测本地全屏写入速度，dev.20 在 ST7789 上可加 `--spi-mhz 15` 单测新档。用 `--spi-mhz 15 --watch 20` 保存该档并采样实际投屏，恢复原档可填 12。保存后两板直接通过 Wi-Fi 联动。 [配置与接线](../../docs/N16R8通用固件与板载网页.md#另一块-esp32-直接显示)
+- [59_camera_jpeg_stream.py](59_camera_jpeg_stream.py) 只读测量 dev.19 CAM 的 JPEG 长连接，核对长度、序号和 CRC32，输出首帧时间与持续帧率。可直接填写 CAM IPv4 或由 SDK 通过 USB 查询。

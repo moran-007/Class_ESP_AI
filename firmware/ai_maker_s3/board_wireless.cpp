@@ -423,6 +423,7 @@ void BoardWireless::service(DeviceCore& core) {
                                impl_ && impl_->traffic(now_ms), now_ms);
 }
 bool BoardWireless::usesEspNow() const { return impl_ && impl_->active() && impl_->profile.mode == "espnow"; }
+bool BoardWireless::requiresAwakeRadio() const { return impl_ && impl_->active(); }
 std::string BoardWireless::status() const {
   JsonDocument document;
   document["role"] = impl_ ? impl_->profile.role : "off";

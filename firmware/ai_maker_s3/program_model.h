@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <bitset>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -40,5 +41,6 @@ struct ProgramModel {
 
 // Pure validation/compilation. The caller must also validate config with the
 // device's current board/resource policy. Failure leaves output unchanged.
-bool parseProgram(const std::string& source, ProgramModel& output, std::string& error);
+bool parseProgram(const std::string& source, ProgramModel& output, std::string& error,
+                  const std::bitset<49>& reserved = {});
 }  // namespace ai_maker

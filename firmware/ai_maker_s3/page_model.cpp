@@ -118,7 +118,7 @@ bool validPageText(const std::string& value) {
   return !value.empty() && value.size() <= 192 && utf8(value, true);
 }
 
-uint32_t pageCrc32(const std::string& value) {
+uint32_t pageCrc32(std::string_view value) {
   uint32_t crc = 0xffffffffU;
   for (unsigned char byte : value) {
     crc ^= byte;

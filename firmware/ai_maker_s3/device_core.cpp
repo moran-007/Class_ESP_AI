@@ -77,11 +77,6 @@ bool panelSize(const std::string& panel, int& width, int& height) {
   else return false;
   return true;
 }
-void displaySize(const DisplaySpec& d, int& width, int& height) {
-  width = height = 0;
-  if (!d.enabled || !panelSize(d.panel, width, height)) return;
-  if (d.rotation % 2) { const int tmp = width; width = height; height = tmp; }
-}
 bool validDisplayText(const std::string& value) {
   if (value.empty() || value.size() > 192) return false;
   for (size_t i = 0; i < value.size();) {
@@ -123,21 +118,33 @@ void encodeConfig(JsonObject object, const std::array<ServoSpec, kMaxServos>& se
 }
 }  // namespace
 
+void DeviceCore::displaySize(const DisplaySpec& d, int& width, int& height) {
+  width = height = 0;
+  if (!d.enabled || !panelSize(d.panel, width, height)) return;
+  if (d.rotation % 2) { const int tmp = width; width = height; height = tmp; }
+}
 DeviceCore::DeviceCore(Hardware& hardware) : hardware_(hardware) {}
 bool DeviceCore::validPin(int pin) { return (pin >= 0 && pin <= 21) || (pin >= 26 && pin <= 48); }
 bool DeviceCore::reservedPin(int pin) {
   // Conservative N16R8 board profile; other boards require an explicit review.
   return pin == 0 || pin == 3 || pin == 19 || pin == 20 || (pin >= 26 && pin <= 37) ||
-         pin == 43 || pin == 44 || pin == 45 || pin == 46 || pin == kBuiltinRgbPin;
+         pin == 43 || pin == 44 || pin == 45 || pin == 46 || pin == kBuiltinRgbPin ||
+         cameraPin(pin) || onboardSdPin(pin);
 }
 bool DeviceCore::adcPin(int pin) { return pin >= 1 && pin <= 20 && !reservedPin(pin); }
 void DeviceCore::begin() {
+  if (kOnboardCamera || kUnifiedBoard) camera_web_enabled_ = hardware_.loadCameraWebEnabled();
+  if (kUnifiedBoard) loadDashboard();
   if (hardware_.wifiAvailable()) loadWifi();
   if (hardware_.clockAvailable()) loadClock();
   // WS2812 latches can outlive an MCU reset or a diagnostic app replacement.
   led_driver_ok_ = hardware_.writeLed(0, 0, 0);
   const std::string state = hardware_.loadState();
-  if (state.empty()) { loadProgram(); loadWirelessIndicator(); return; }
+  if (state.empty()) {
+    loadProgram(); loadWirelessIndicator();
+    if (kUnifiedBoard) { loadCameraConfig(); loadCameraDisplay(); }
+    return;
+  }
   JsonDocument doc; std::array<ServoSpec, kMaxServos> next{}; DisplaySpec next_display;
   size_t count = 0; std::string error;
   const bool valid = state.size() <= kMaxLine && singleObject(state) &&
@@ -155,16 +162,27 @@ void DeviceCore::begin() {
   }
   loadProgram();
   loadWirelessIndicator();
+  if (kUnifiedBoard) { loadCameraConfig(); loadCameraDisplay(); }
   if (!maintenance_ && !program_boot_pending_) resumeDefaultPage();
   // Restoring a mapping never attaches LEDC or moves a servo.
 }
 bool DeviceCore::stopOutputs() {
+  if (kUnifiedBoard) hardware_.enableDashboardCamera(false);
+  const bool was_camera_display = camera_display_active_;
+  if (was_camera_display) {
+    hardware_.stopCameraDisplay();
+    camera_display_active_ = false;
+    camera_display_attempt_ms_ = camera_display_drawn_ = 0;
+    camera_display_draw_total_ms_ = 0;
+    camera_display_last_ = {};
+  }
   program_running_ = program_boot_pending_ = program_waiting_ = false;
   program_interactive_ = false;
   program_counter_.active = false;
   clearProgramPage();
   const bool audio_stopped = releaseAudioDevice(false);
   const bool sd_stopped = releaseSdDevice();
+  const bool camera_stopped = releaseCameraDevice();
   bool display_stopped = true;
   if (display_active_ || !display_driver_ok_) {
     display_stopped = hardware_.releaseDisplay();
@@ -172,6 +190,7 @@ bool DeviceCore::stopOutputs() {
     if (display_stopped) display_active_ = false;
   }
   if (display_stopped) {
+    if (was_camera_display) { display_ = DisplaySpec{}; display_brightness_ = 100; }
     display_rotation_override_ = -1;
     standalone_active_ = false; shown_page_.clear(); page_text_overrides_.clear();
   }
@@ -180,6 +199,7 @@ bool DeviceCore::stopOutputs() {
     led_driver_ok_ = hardware_.writeLed(0, 0, 0);
     if (led_driver_ok_) led_ = {{0, 0, 0}};
   }
+  if (!camera_web_active_ && led_driver_ok_) camera_web_green_ = false;
   for (size_t pin = 0; pin < modes_.size(); ++pin) {
     if (modes_[pin] == PinMode::Unset) continue;
     hardware_.releasePin(static_cast<int>(pin)); modes_[pin] = PinMode::Unset; values_[pin] = 0;
@@ -190,7 +210,8 @@ bool DeviceCore::stopOutputs() {
     servo.active = false;
   }
   const bool indicator_stopped = applyWirelessIndicator();
-  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && sd_stopped && indicator_stopped;
+  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && sd_stopped &&
+                       camera_stopped && indicator_stopped;
   if (stopped) restoreProgramConfiguration();
   return stopped;
 }
@@ -205,6 +226,10 @@ void DeviceCore::tick(uint32_t now_ms) {
   if (program_running_ && program_.schema_version == 2 && !renderProgramPage())
     failProgram("Program page rendering failed");
   if (hardware_.wifiAvailable()) tickWifi(now_ms);
+  if (camera_wifi_active_ && !camera_web_active_ && (!hardware_.wifiAvailable() || wifi_ip_.empty()))
+    releaseCameraDevice();
+  if (kOnboardCamera) tickCameraWeb(now_ms);
+  if (kUnifiedBoard) { tickCameraDisplay(now_ms); tickDashboard(now_ms); }
   if (hardware_.clockAvailable()) tickClock(now_ms);
   applyWirelessIndicator();
 }
@@ -224,7 +249,9 @@ const ServoSpec* DeviceCore::savedServo(const std::string& name) const {
 std::string DeviceCore::pinOwner(int pin) const {
   if (wirelessIndicatorPin(pin) || (pin == kBuiltinRgbPin && wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Rgb))
     return "wireless_indicator";
-  if (reservedPin(pin)) return "system";
+  if (activeCameraPin(pin)) return "camera";
+  if (activeOnboardSdPin(pin)) return "sd";
+  if (pinReserved(pin)) return "system";
   if (sdPin(pin)) return "sd";
   if (audioPin(pin)) return pin == audio_.din ? "audio:mic_in" : "audio:output";
   if (displayPin(display_, pin)) return "display";
@@ -286,7 +313,7 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
     next.name = item["name"].as<std::string>(); next.pin = item["pin"].as<int>();
     next.min_angle = item["min_angle"].as<int>(); next.max_angle = item["max_angle"].as<int>();
     next.min_pulse_us = item["min_pulse_us"].as<int>(); next.max_pulse_us = item["max_pulse_us"].as<int>();
-    if (!validName(next.name) || !validPin(next.pin) || reservedPin(next.pin) ||
+    if (!validName(next.name) || !validPin(next.pin) || pinReserved(next.pin) ||
         next.min_angle < 0 || next.max_angle > 180 || next.min_angle >= next.max_angle ||
         next.min_pulse_us < 500 || next.max_pulse_us > 2500 || next.min_pulse_us >= next.max_pulse_us) {
       error = "Servo name, GPIO, angle limits or pulse calibration is invalid"; return false;
@@ -320,7 +347,7 @@ bool DeviceCore::parseConfig(JsonObjectConst config, std::array<ServoSpec, kMaxS
     const auto pins = displayPins(display);
     for (size_t i = 0; i < pins.size(); ++i) {
       if (i == pins.size() - 1 && pins[i] == -1) continue;
-      if (!validPin(pins[i]) || reservedPin(pins[i])) { error = "Display GPIO is invalid or reserved"; return false; }
+      if (!validPin(pins[i]) || pinReserved(pins[i])) { error = "Display GPIO is invalid or reserved"; return false; }
       if (!definitions_only && wirelessIndicatorPin(pins[i])) { error = "RESOURCE_CONFLICT: GPIO is reserved by wireless indicator"; return false; }
       for (size_t j = 0; j < i; ++j) if (pins[i] == pins[j]) { error = "Display GPIOs must be unique"; return false; }
       if (!definitions_only) for (size_t j = 0; j < count; ++j)
@@ -426,7 +453,9 @@ std::string DeviceCore::stateBlob(bool maintenance, uint32_t revision,
   std::string text; serializeJson(state, text); return text;
 }
 std::string DeviceCore::process(const std::string& line, uint32_t now_ms) {
+  const auto tick_started = hardware_.monotonicMs();
   tick(now_ms);
+  now_ms += hardware_.monotonicMs() - tick_started;
   JsonDocument request, response;
   response["kind"] = "response"; response["protocol_version"] = 1;
   response["request_id"] = ""; response["ok"] = true; response["code"] = "OK";
@@ -450,9 +479,12 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const auto args = request["args"].as<JsonObjectConst>();
   auto data = response["data"].to<JsonObject>();
   if (op == "device.info") {
-    data["firmware_family"] = "ai-maker-s3"; data["firmware_version"] = "0.12.0-dev.2";
+    data["firmware_family"] = "ai-maker-s3";
+    data["firmware_version"] = kUnifiedBoard ? kUnifiedFirmwareVersion :
+        (kOnboardCamera ? "0.12.0-dev.8-cam" : "0.12.0-dev.2");
     data["protocol_version"] = 1; data["target"] = "esp32s3";
-    data["board_profile"] = std::string("s3-n16r8-rgb") + std::to_string(kBuiltinRgbPin) + "-v1";
+    data["board_profile"] = onboardCamera() ? "s3-n16r8-cam-rgb48-v1" :
+        std::string("s3-n16r8-rgb") + std::to_string(kBuiltinRgbPin) + "-v1";
     data["boot_id"] = hardware_.bootId();
     auto caps = data["capabilities"].to<JsonObject>();
     for (const auto* name : {"gpio", "adc", "pwm", "servo", "configurable_servo_pins"}) caps[name] = true;
@@ -462,6 +494,13 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["wireless_indicator_colors"] = hardware_.wirelessAvailable();
     caps["session_pin_claims"] = true;
     caps["display_bitmap"] = true;
+    if (kUnifiedBoard) {
+      caps["camera_display"] = true;
+      caps["camera_display_mirror"] = true;
+      caps["camera_display_spi_clock"] = true;
+      caps["display_spi_15mhz"] = true;
+      caps["display_spi_benchmark"] = true;
+    }
     caps["pages"] = true; caps["page_images"] = true; caps["page_startup"] = true;
     caps["audio_in"] = kAudioTransportSupported; caps["audio_out"] = kAudioTransportSupported;
     caps["i2s_audio"] = kAudioTransportSupported; caps["configurable_audio_pins"] = kAudioTransportSupported;
@@ -490,6 +529,15 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     builtin["type"] = "ws2812"; builtin["pin"] = kBuiltinRgbPin; builtin["max_component"] = 32;
     builtin["physical_verified"] = false;
     caps["sd"] = hardware_.sdAvailable(); caps["sd_probe"] = hardware_.sdAvailable(); caps["sd_files"] = hardware_.sdFilesAvailable();
+    if (kUnifiedBoard) {
+      caps["camera_config"] = true; caps["camera_sensor_config"] = true; caps["web_dashboard"] = true;
+    }
+    if (onboardCamera()) caps["sd_onboard"] = hardware_.sdAvailable();
+    if (cameraEnabled()) {
+      caps["camera"] = true;
+      caps["camera_wifi"] = hardware_.wifiAvailable();
+      caps["camera_web"] = true;
+    }
     for (const auto* name : {"student_web", "ai"}) caps[name] = false;
     auto limits = data["limits"].to<JsonObject>();
     limits["line_bytes"] = kMaxLine; limits["servos"] = kMaxServos;
@@ -559,7 +607,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
       if (!validPin(pin)) continue;
       if (index++ < offset) continue;
       if (index > offset + limit) break;
-      auto item = pins.add<JsonObject>(); const bool reserved = reservedPin(pin);
+      auto item = pins.add<JsonObject>(); const bool reserved = pinReserved(pin);
       item["pin"] = pin; item["input"] = true; item["output"] = true;
       item["adc"] = pin >= 1 && pin <= 20; item["reserved"] = reserved;
       if (paged) {
@@ -579,6 +627,11 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "wireless.status" || op == "wireless.events") return dispatchWireless(op, args, response);
   if (op == "clock.status") return dispatchClock(op, args, response);
   if (op == "sd.status") return dispatchSd(op, args, response);
+  if (op == "camera.web.status") return dispatchCamera(op, args, response);
+  if (op == "camera.config.get") return dispatchCameraConfig(op, args, response);
+  if (op == "camera.sensor.get") return dispatchCameraSensor(op, args, response);
+  if (op == "camera.display.status") return dispatchCameraDisplay(op, args, response);
+  if (op == "web.status" || op == "web.dashboard.get") return dispatchDashboard(op, args, response);
   if (op == "pages.info") return writePagesInfo(data);
   if (op == "audio.info") return writeAudioInfo(data);
   if (op == "program.info") return writeProgramInfo(data);
@@ -592,11 +645,12 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const std::string session = sessionValue.as<std::string>();
   if (op == "session.open") {
     if (!session_.empty() && session_ != session) return fail(response, "DEVICE_BUSY", "Another session owns the device");
+    const auto opened = hardware_.monotonicMs();
     if (session_.empty()) {
       if (!stopOutputs()) return fail(response, "HARDWARE_ERROR", "Output cleanup failed before taking control");
       clearSessionConfiguration();
     }
-    session_ = session; last_seen_ms_ = now_ms;
+    session_ = session; last_seen_ms_ = now_ms + (hardware_.monotonicMs() - opened);
     data["session_id"] = session_; data["lease_ms"] = kLeaseMs; return;
   }
   if (session_.empty() || session != session_) return fail(response, "SESSION_REQUIRED", "Session is missing, expired or not the owner");
@@ -604,6 +658,12 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "session.heartbeat") { data["lease_ms"] = kLeaseMs; return; }
   if (op == "device.restore_defaults") return dispatchRestore(args, response);
   if (op == "sd.release") return dispatchSd(op, args, response);
+  if (op == "camera.release" || op == "camera.wifi.stop") return dispatchCamera(op, args, response);
+  if (op == "camera.web.set") return dispatchCamera(op, args, response);
+  if (op == "camera.config.set") return dispatchCameraConfig(op, args, response);
+  if (op == "camera.sensor.set") return dispatchCameraSensor(op, args, response);
+  if (op == "camera.display.set" && !internal_program_action_) return dispatchCameraDisplay(op, args, response);
+  if (op == "web.configure" || op == "web.dashboard.set") return dispatchDashboard(op, args, response);
   if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
   if (op == "wireless.configure") return dispatchWireless(op, args, response);
@@ -679,6 +739,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
   if (maintenance_) return fail(response, "MAINTENANCE_REQUIRED", "Hardware operations are disabled in maintenance");
+  if (op.compare(0, 7, "camera.") == 0) return dispatchCamera(op, args, response);
   if (op.compare(0, 3, "sd.") == 0) return dispatchSd(op, args, response);
   if (op == "wireless.request") return dispatchWireless(op, args, response);
   if (op.compare(0, 8, "display.") == 0) return dispatchDisplay(op, args, response);
@@ -729,7 +790,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (!integer(args["pin"])) return fail(response, "INVALID_ARGUMENT", "pin must be an integer");
   const int pin = args["pin"].as<int>();
   if (!validPin(pin)) return fail(response, "PIN_INVALID", "GPIO does not exist on ESP32-S3");
-  if (reservedPin(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
+  if (pinReserved(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
   if (wirelessIndicatorPin(pin)) return fail(response, "RESOURCE_CONFLICT", "GPIO is reserved by wireless indicator");
   if (servoForPin(pin) || displayPin(display_, pin) || audioPin(pin) || sdPin(pin)) {
     const auto message = "GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin);
@@ -856,6 +917,23 @@ void DeviceCore::dispatchDisplay(const std::string& op, JsonObjectConst args, Js
     commanded(); return;
   }
   int width, height; displaySize(effectiveDisplaySpec(), width, height);
+  if (op == "display.benchmark_spi") {
+    if (!kUnifiedBoard) return fail(response, "UNSUPPORTED_CAPABILITY", "Display SPI benchmark needs the unified firmware");
+    if (program_context_active_)
+      return fail(response, "RESOURCE_CONFLICT", "Stop the Program before benchmarking the display");
+    if (!onlyKeys(args, {"spi_hz"}) || !args["spi_hz"].is<uint32_t>() || args["spi_hz"].is<bool>())
+      return fail(response, "INVALID_ARGUMENT", "spi_hz must be a supported integer clock in Hz");
+    const auto spi_hz = args["spi_hz"].as<uint32_t>();
+    if (!supportedTftSpiHz(spi_hz, display_.panel))
+      return fail(response, "INVALID_ARGUMENT", "This display does not support the requested SPI clock");
+    DisplaySpiBenchmark result;
+    if (!hardware_.benchmarkDisplaySpi(spi_hz, result))
+      return fail(response, "HARDWARE_ERROR", "Could not write the display benchmark frames");
+    data["width"] = width; data["height"] = height; data["spi_hz"] = spi_hz;
+    data["frames"] = result.frames; data["write_us"] = result.write_us;
+    if (result.actual_spi_hz) data["actual_spi_hz"] = result.actual_spi_hz;
+    commanded(); return;
+  }
   const auto coordinate = [&](const char* name, int bound) {
     return integer(args[name]) && args[name].as<int>() >= 0 && args[name].as<int>() < bound;
   };

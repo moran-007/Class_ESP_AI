@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 #include <ArduinoJson.h>
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +26,7 @@ bool hasPage(const PageProject& project, const std::string& page_id);
 std::string firstPageId(const PageProject& project);
 bool validPageText(const std::string& value);
 bool validPageId(const std::string& value);
-uint32_t pageCrc32(const std::string& value);
+uint32_t pageCrc32(std::string_view value);
 bool decodePageBase64(const std::string& value, std::string& out, size_t max_bytes);
 std::string encodePageBase64(const std::string& value);
 bool renderPageProject(Hardware& hardware, const PageProject& project,

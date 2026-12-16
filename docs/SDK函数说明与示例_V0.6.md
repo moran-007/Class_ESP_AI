@@ -1,5 +1,58 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
+## 通用板网页与相机配置
+
+| 接口 | 参数与返回 |
+| --- | --- |
+| `robot.camera.board_config()` | 只读，返回 `profile`、`pins`，配置冲突时另有 `error`。 |
+| `robot.camera.configure_board(*, profile, pins=None)` | USB 控制与维护状态。板型为 `none`、`n16r8-cam` 或 `external`。外接版可传自定义 GPIO 字典，省略时用当前 CAM 映射。返回保存的配置。 |
+| `robot.camera.sensor_config()` | `camera_sensor_config` 能力。只读，返回保存的 `{"model": "auto"}` 或 `{"model": "ov3660"}`。实际型号见取帧回执。 |
+| `robot.camera.configure_sensor(*, model)` | USB 控制与维护状态。保存 `"auto"` 或 `"ov3660"`，返回型号预设。选定 OV3660 时采集会校验已识别的 PID `0x3660`。型号校验失败抛 `DeviceError`，设备码为 `CAMERA_SENSOR_MISMATCH`。 |
+| `robot.web.status()` | 只读，返回 `enabled`、`active`、`ip`、`port`、`editable` 和 `error`。 |
+| `robot.web.configure(*, enabled, token=None)` | USB 控制会话保存总开关。令牌省略时保留，空串清除，16～64 个 ASCII 字母、数字、下划线或连字符用于浏览器编辑授权。返回状态。 |
+| `robot.web.dashboard()` | 只读，返回标题 `title` 和有序 `widgets` 列表。 |
+| `robot.web.set_dashboard(*, title, widgets)` | USB 控制会话保存标题与组件。组件为 `{"type": "status", "label": "设备状态"}` 等对象，类型可选 `status`、`camera`、`program`，不重复。返回保存的布局。 |
+
+输入错误会抛出 `ValueError`，旧固件缺少能力时是 `UnsupportedCapability`，设备的维护、GPIO 冲突或保存错误通过 `DeviceError` 报告。查询可使用 `read_only=True`。GPIO 列表、最短示例及使用边界见 [通用固件与板载网页](N16R8通用固件与板载网页.md)。
+
+通用固件 `0.12.0-dev.10` 的 HTTP `GET /frame?size=320x240` 返回高清 RGB565，添加 `&fresh=1` 要求拍照时生成新帧。无参数 `GET /frame` 继续返回 160×120，`robot.camera.capture()` 和 `stream()` 调用兼容。 [帧协议](../protocols/camera-v1.md#通用固件的分辨率与拍照)
+
+`0.12.0-dev.11` 增加 `GET /photo?size=`。独立于预览选档，返回原生尺寸新帧，最多 1600×1200 RGB565。定长校验使用 `X-Camera-Bytes` 和 CRC32。网页或 [便携例程](../examples/portable/55_camera_relay.py) 在电脑端保存 PNG。USB 的 `robot.camera.capture()` 仍用原尺寸。 [帧协议](../protocols/camera-v1.md#通用固件的分辨率与拍照)
+
+`0.12.0-dev.12` 增加 `GET /frame?format=jpeg`。已接入局域网的板载服务返回 320×240 JPEG 与 `X-Camera-Crc32`。主机临时试拍可用 `robot.camera.set(model="ov3660", format="jpeg")`，然后调用 `robot.camera.capture()`。 [测试脚本与设备限制](CAM视觉节点.md#ov3660-取帧与测试)
+
+`0.12.0-dev.13` 的板载 `GET /api/status` 增加可选 `camera_preview_default`。已启用相机时给出网页默认格式 `jpeg` 或 `rgb565`，浏览器也可手动选档。分别用 `/frame?format=jpeg` 与 `/frame?size=320x240` 获取同尺寸的两种帧。 [预览使用说明](CAM视觉节点.md#网页-jpeg-预览)
+
+`0.12.0-dev.14` 的 `GET /preview` 逐帧发送一小批 320×240 JPEG，帧前含大端长度和 CRC32。`GET /photo?size=2048x1536&format=jpeg` 请求所选原生尺寸的单张 JPEG，长度见 `X-Camera-Bytes`。返回码、支持的档位和调用例程见 [协议](../protocols/camera-v1.md#高速预览与原生-jpeg-照片) · [便携下载示例](../examples/portable/57_camera_jpeg_photo.py)
+
+`0.12.0-dev.19` 提供同网段 `GET /stream`，网页和接收板使用同一 320×240 JPEG 长连接协议。请求无需参数，收到 HTTP 200 后按大端长度、CRC32 和序号依次读取帧。序号可跳过。最多两个观看连接，超限返回 503 与 `CAMERA_STREAM_BUSY`。该 HTTP 路径可脱离 USB 控制会话调用，旧的 `robot.camera.stream()` 仍用于 SDK 控制时的 Wi-Fi 取帧。浏览器及 dev.19 接收端会重连。 [长连接记录格式](../protocols/camera-v1.md#jpeg-长连接) · [便携取流脚本](../examples/portable/59_camera_jpeg_stream.py)
+
+## ESP32 屏幕接收 CAM
+
+需要通用固件 dev.15 的 `camera_display` 能力。方法在接收板调用，串口使用接收板的 COM 号。
+
+| 接口 | 参数与返回 |
+| --- | --- |
+| `robot.camera.configure_display(*, host, format="jpeg", mirror_x=None, spi_hz=None)` | USB 控制会话保存来源。 `host` 取 CAM 板的普通 IPv4 字符串或 `None`，后者关闭接收。 `format` 取 `jpeg` 或 `rgb565`。dev.16 可传布尔值 `mirror_x` 翻转左右，`None` 沿用保存值。dev.18 可传 `spi_hz` 为 `8000000` 或 `12000000`，`None` 沿用保存值，默认 8 MHz。12 MHz 及 dev.20 新增的 `15000000` 档适用于 ST7789。15 MHz 请求需要 `display_spi_15mhz` 能力。返回保存后的状态，关闭控制会话后才拉帧。 |
+| `robot.camera.display_status()` | 可用 `read_only=True`。返回 `enabled`、`active`、`state`、`host`、`format`、`received`、`dropped`、`errors`、`drawn`、`width`、`height`、`last_crc32`、`http_status`、`error`、`physical_verified`。dev.16 另返回 `mirror_x`。dev.18 返回当前档位 `spi_hz` 和累计成功写屏耗时 `draw_total_ms`。dev.19 的 `transport` 显示 `jpeg_stream`、`jpeg_batch` 或 `rgb565`，尚未连通时可为空。 |
+| `robot.display.benchmark_spi(spi_hz)` | dev.18 的 USB 控制接口。调用 `display.begin()` 后，按所选时钟写入 6 次全屏 RGB565 本地图样。返回 `width`、`height`、`spi_hz`、`frames`、`write_us`、`state` 和 `physical_verified`。dev.20 增加 15 MHz 请求档及 `actual_spi_hz`，后者由实际 SPI 分频计算。`write_us` 是累计写入时间。测试图样会覆盖当前画面。 |
+
+`received` 记录本轮校验成功的帧，`dropped` 记录来不及解码或刷屏而被替换的帧，`drawn` 记录完成 TFT 写入的帧。状态和错误的枚举见 [相机协议](../protocols/camera-v1.md#esp32-屏幕接收)。输入无效为 `ValueError`，缺固件能力或只读会话下保存为 `UnsupportedCapability`，板端参数、屏幕映射与保存错误为 `DeviceError`。接收端保存实际屏幕映射，连接成功后设备直接在同子网取图。 [最短配置](开发指南.md#esp32-屏幕直连-cam) · [便携例程](../examples/portable/58_camera_display.py)
+
+## CAM 板载相机与卡槽
+
+`robot.camera.capture()` 返回 `CameraShot`，包括解码的 RGB24 `frame`、`pixel_format`、`sensor_pid` 和 `received_bytes`。板载一位卡槽用 `robot.sd.probe_onboard()` 读取首扇区。支持的板型、调用示例、结果、失败语义及限制见[CAM 视觉节点](CAM视觉节点.md)。
+
+| 接口 | 参数与返回 |
+| --- | --- |
+| `robot.camera.set(*, model="auto", format="auto", byte_order="auto", channel_order="rgb", white_balance=(1,1,1))` | 返回当前主机端的 `CameraSettings`。型号由 PID 核对，RGB565 解码接受字节序和通道顺序覆盖，RGB 增益可用于两种格式。非法参数抛 `ValueError`。 |
+| `robot.camera.capture(*, format=None)` | 默认取设置的格式，显式 `format` 只覆盖一次。返回 `CameraShot`，`sensor_model` 提供按 PID 识别的型号。设置的型号不同时抛 `ProtocolError`。 |
+| `robot.camera.stream(*, timeout=8.0)` | Wi-Fi 取帧上下文。需要 `camera_wifi` 能力、本地 USB 控制会话及同一可互访局域网。打开时采用当前相机设置，`stream.capture()` 返回 `CameraShot`，退出撤销端点。网络错误为 `ConnectionLostError`，格式或校验错误为 `ProtocolError`。 |
+| `robot.camera.web_status()` | 读取脱机网页的 `enabled`、`active`、`ip`、`port`、`error`，支持 USB 只读会话。 |
+| `robot.camera.configure_web(*, enabled)` | 通过 USB 控制会话保存布尔开关，返回与 `web_status()` 相同的字段。配置在控制会话释放后生效。错误类型为 `ValueError`（非法参数）、`UnsupportedCapability`（固件无此能力或缺少控制会话）或 `DeviceError`（设备操作失败）。 |
+
+脱机网页需要 `camera_web` 固件能力和已保存的 Wi-Fi。浏览器访问、完整示例和限制见[脱机网页预览](CAM视觉节点.md#脱机网页预览)。
+
 ## AI 实验室接口（0.18.0+distributed）
 
 电脑端公开入口包括 `open_labs`、`open_lab`、`copy_examples`、`ImageTrainer`、`Vision`、`recognize_image`、`recognize_gesture` 和模型校验/准备函数。用途、参数、返回值、错误、限制和短例见[训练接口](可视化训练与统一SDK.md)、[识别接口](Python识别函数.md)与[硬件协同接口](AI实验与硬件协同.md)。

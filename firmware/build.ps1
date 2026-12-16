@@ -2,14 +2,20 @@ param(
     [string]$ArduinoCli = 'arduino-cli',
     [ValidateSet('uart', 'native-usb')][string]$Transport = 'native-usb',
     [ValidateSet(38, 48)][int]$BuiltinRgbPin = 48,
+    [ValidateSet('generic', 'n16r8-cam', 'n16r8-unified')][string]$Board = 'generic',
     [ValidateSet('unified', 'standalone', 'master', 'slave')][string]$WirelessRole = 'unified',
     [string]$BuildDirectory = '',
     [string]$Esptool = (Join-Path $env:LOCALAPPDATA 'Arduino15/packages/esp32/tools/esptool_py/5.3.1/esptool.exe')
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if ($Board -ne 'generic' -and ($Transport -ne 'native-usb' -or $BuiltinRgbPin -ne 48)) {
+    throw 'The N16R8 CAM and unified builds require native USB and the GPIO48 WS2812.'
+}
 if (!$BuildDirectory) {
     $buildName = if ($BuiltinRgbPin -eq 48) { $Transport } else { "$Transport-rgb$BuiltinRgbPin" }
+    if ($Board -eq 'n16r8-cam') { $buildName += '-cam' }
+    if ($Board -eq 'n16r8-unified') { $buildName += '-unified' }
     $BuildDirectory = Join-Path $projectRoot "build\$buildName"
 }
 if ($WirelessRole -ne 'unified') {
@@ -38,7 +44,12 @@ foreach ($name in $displayDependencies.Keys) {
 }
 $cdc = if ($Transport -eq 'native-usb') { 'cdc' } else { 'default' }
 $fqbn = "esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=$cdc,FlashSize=16M,PartitionScheme=fatflash,PSRAM=opi"
-$compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin -DAI_MAKER_SD_DMA_GUARD -fstack-usage", '--build-property', 'compiler.c.elf.extra_flags=-Wl,--wrap=sdmmc_host_check_buffer_alignment', '--library', $jsonLibrary.library.install_dir)
+$boardFlags = switch ($Board) {
+    'n16r8-cam' { ' -DAI_MAKER_CAM_BOARD' }
+    'n16r8-unified' { ' -DAI_MAKER_UNIFIED_BOARD' }
+    default { '' }
+}
+$compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin -DAI_MAKER_SD_DMA_GUARD -fstack-usage$boardFlags", '--build-property', 'compiler.c.elf.extra_flags=-Wl,--wrap=sdmmc_host_check_buffer_alignment', '--library', $jsonLibrary.library.install_dir)
 foreach ($directory in $displayLibraries) { $compileArguments += @('--library', $directory) }
 $compileArguments += (Join-Path $PSScriptRoot 'ai_maker_s3')
 & $ArduinoCli @compileArguments
@@ -70,7 +81,12 @@ New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
 $wirelessModes = @('espnow', 'lan')
 $manifest = [ordered]@{
     firmware_family = 'ai-maker-s3'
-    firmware_version = '0.12.0-dev.2'
+    firmware_version = switch ($Board) {
+        'n16r8-cam' { '0.12.0-dev.8-cam' }
+        'n16r8-unified' { '0.12.0-dev.20' }
+        default { '0.12.0-dev.2' }
+    }
+    board = $Board
     protocol_version = 1
     fqbn = $fqbn
     core_version = '3.3.12'

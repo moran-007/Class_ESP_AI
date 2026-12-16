@@ -16,6 +16,7 @@ from .program import Program
 from .voice import VoiceClient, VoiceError, VoiceReply
 from .actions import ActionExecutor, HardwareBindings, PreparedPlan, ExecutionReport
 from .perception import ClassificationResult, Frame, Detection, PerceptionResult, VisionProvider
+from .camera import CameraSettings, CameraShot
 from .vision import Vision, recognize_image, recognize_gesture
 from .vision_models import prepare_vision_models, check_vision_models
 from .learning.trainer import ImageTrainer
@@ -27,7 +28,7 @@ __all__ = [
     "validate_project", "load_project", "AudioClip", "load_audio_url", "Program",
     "VoiceClient", "VoiceError", "VoiceReply",
     "ActionExecutor", "HardwareBindings", "PreparedPlan", "ExecutionReport",
-    "ClassificationResult", "Frame", "Detection", "PerceptionResult", "VisionProvider",
+    "ClassificationResult", "Frame", "Detection", "PerceptionResult", "VisionProvider", "CameraSettings", "CameraShot",
     "Vision", "recognize_image", "recognize_gesture", "prepare_vision_models", "check_vision_models",
     "ImageTrainer", "open_lab", "open_labs", "copy_examples",
 ]

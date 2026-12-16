@@ -114,6 +114,8 @@ void DeviceCore::tickWifi(uint32_t now_ms) {
 void DeviceCore::dispatchWifi(const std::string& op, JsonObjectConst args,
                               JsonDocument& response, uint32_t now_ms) {
   if (!hardware_.wifiAvailable()) return reject(response, "UNSUPPORTED_CAPABILITY", "Wi-Fi provisioning unavailable");
+  if (camera_wifi_active_ && op != "wifi.status")
+    return reject(response, "RESOURCE_CONFLICT", "Stop the camera Wi-Fi endpoint before changing networks");
   if (op == "wifi.connect") {
     if (!wifi_candidate_.ssid.empty()) return reject(response, "DEVICE_BUSY", "A Wi-Fi test is already running");
     if (!credentials(args, wifi_candidate_.ssid, wifi_candidate_.password))

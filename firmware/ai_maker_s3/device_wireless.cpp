@@ -71,7 +71,7 @@ bool DeviceCore::parseWirelessIndicator(JsonObjectConst args, WirelessIndicatorS
   } else if (mode == "gpio") {
     if (args.size() != 2 || !args["pin"].is<int>() || args["pin"].is<bool>()) return false;
     next.mode = WirelessIndicatorSpec::Mode::Gpio; next.pin = args["pin"];
-    if (!validPin(next.pin) || reservedPin(next.pin)) return false;
+    if (!validPin(next.pin) || pinReserved(next.pin)) return false;
   } else return false;
   spec = next; return true;
 }

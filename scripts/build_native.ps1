@@ -1,6 +1,8 @@
-param([string]$Compiler = 'g++', [string]$ArduinoCli = 'arduino-cli', [string]$ArduinoJsonSource = '', [ValidateSet(38,48)][int]$BuiltinRgbPin = 48)
+param([string]$Compiler = 'g++', [string]$ArduinoCli = 'arduino-cli', [string]$ArduinoJsonSource = '', [ValidateSet(38,48)][int]$BuiltinRgbPin = 48, [switch]$Cam, [switch]$Unified)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if (($Cam -or $Unified) -and $BuiltinRgbPin -ne 48) { throw 'The CAM and unified profiles require GPIO48.' }
+if ($Cam -and $Unified) { throw 'Choose one board variant.' }
 if (!$ArduinoJsonSource) {
     $installedLibraries = & $ArduinoCli lib list --format json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Cannot query Arduino libraries.' }
@@ -11,15 +13,33 @@ if (!$ArduinoJsonSource) {
 if (!(Test-Path -LiteralPath (Join-Path $ArduinoJsonSource 'ArduinoJson.h'))) { throw 'ArduinoJsonSource must contain ArduinoJson.h.' }
 $coreDirectory = Join-Path $projectRoot 'firmware\ai_maker_s3'
 $nativeDirectory = Join-Path $projectRoot 'tests\native'
-$outputDirectory = Join-Path $projectRoot 'build-native'
+$outputDirectory = Join-Path $projectRoot $(if ($Cam) { 'build-native/cam' } elseif ($Unified) { 'build-native/unified' } else { 'build-native' })
+$boardFlags = @(if ($Cam) { '-DAI_MAKER_CAM_BOARD' } elseif ($Unified) { '-DAI_MAKER_UNIFIED_BOARD' })
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 $coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_sd.cpp', 'device_sd_files.cpp', 'device_wireless.cpp', 'wireless_types.cpp', 'wireless_frame.cpp', 'wireless_presence.cpp', 'wireless_events.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
+$coreSources += 'device_camera.cpp', 'device_camera_config.cpp', 'device_camera_display.cpp', 'device_web.cpp' | ForEach-Object { Join-Path $coreDirectory $_ }
 $coreObjects = @()
 foreach ($source in $coreSources) {
     $object = Join-Path $outputDirectory (([IO.Path]::GetFileNameWithoutExtension($source)) + '.o')
-    & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory '-c' $source '-o' $object
+    & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" @boardFlags '-I' $ArduinoJsonSource '-I' $coreDirectory '-c' $source '-o' $object
     if ($LASTEXITCODE -ne 0) { throw "Native compilation failed: $source" }
     $coreObjects += $object
+}
+if ($Cam) {
+    $cameraTest = Join-Path $outputDirectory 'test_camera_core.exe'
+    & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' '-DAI_MAKER_CAM_BOARD' '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_camera_core.cpp') '-o' $cameraTest
+    if ($LASTEXITCODE -ne 0) { throw 'CAM core test build failed.' }
+    & $cameraTest
+    if ($LASTEXITCODE -ne 0) { throw 'CAM core test failed.' }
+    return
+}
+if ($Unified) {
+    $unifiedTest = Join-Path $outputDirectory 'test_unified_board.exe'
+    & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' @boardFlags '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory 'test_unified_board.cpp') '-o' $unifiedTest
+    if ($LASTEXITCODE -ne 0) { throw 'Unified board test build failed.' }
+    & $unifiedTest
+    if ($LASTEXITCODE -ne 0) { throw 'Unified board test failed.' }
+    return
 }
 foreach ($program in @(@('test_core.cpp', 'test_core.exe'), @('native_main.cpp', 'ai_maker_native.exe'), @('test_display_core.cpp', 'test_display_core.exe'), @('test_page_model.cpp', 'test_page_model.exe'), @('test_pages_core.cpp', 'test_pages_core.exe'), @('test_audio_core.cpp', 'test_audio_core.exe'), @('test_program_model.cpp', 'test_program_model.exe'), @('test_program_core.cpp', 'test_program_core.exe'), @('test_counter_model.cpp', 'test_counter_model.exe'), @('test_counter_core.cpp', 'test_counter_core.exe'))) {
     & $Compiler '-std=c++17' '-Wall' '-Wextra' '-Werror' "-DAI_MAKER_RGB_PIN=$BuiltinRgbPin" '-I' $ArduinoJsonSource '-I' $coreDirectory @coreObjects (Join-Path $nativeDirectory $program[0]) '-o' (Join-Path $outputDirectory $program[1])

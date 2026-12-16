@@ -86,9 +86,14 @@ class Sd:
                     raise ValueError(key)
             if not isinstance(value["error"], str):
                 raise ValueError("error")
-            _pins(value["pins"], self._builtin_pin())
             _frequency(value["frequency_khz"])
-            if type(value["bus_width"]) is not int or value["bus_width"] != 4:
+            width = value["bus_width"]
+            if type(width) is int and width == 4:
+                _pins(value["pins"], self._builtin_pin())
+            elif (type(width) is not int or width != 1 or
+                  self._robot._info.get("capabilities", {}).get("sd_onboard") is not True or
+                  value["pins"] != dict(clk=39, cmd=38, d0=40, d1=-1, d2=-1, d3=-1, cd=-1) or
+                  any(type(pin) is not int for pin in value["pins"].values()) or value["filesystem_mounted"]):
                 raise ValueError("bus_width")
             if type(value["filesystem_mounted"]) is not bool or value["physical_verified"] is not False:
                 raise ValueError("verification flags")
@@ -112,6 +117,15 @@ class Sd:
     def status(self):
         """Return the cached report; does not sample CD or touch GPIO."""
         return self._request("status")
+
+    def probe_onboard(self):
+        """Read sector zero from the fixed 1-bit CAM board slot without mounting."""
+        if self._robot._info.get("capabilities", {}).get("sd_onboard") is not True:
+            raise UnsupportedCapability("当前固件未声明 CAM 板载卡槽探测能力")
+        result = self._request("onboard.probe")
+        if result["bus_width"] != 1:
+            raise ProtocolError("CAM 板载卡槽应返回一位 SDMMC 回执")
+        return result
 
     def probe(self, *, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5,
               frequency_khz=20000):

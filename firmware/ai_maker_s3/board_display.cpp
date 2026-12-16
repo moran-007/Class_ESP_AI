@@ -4,10 +4,13 @@
 #include <Adafruit_ST7789.h>
 #include <driver/gpio.h>
 #include <new>
+#ifdef AI_MAKER_UNIFIED_BOARD
+#include <esp_heap_caps.h>
+#include <esp32-hal-spi.h>
+#endif
 
 namespace ai_maker {
 namespace {
-constexpr uint32_t kDrawingSpiHz = 8000000;
 constexpr uint8_t kBacklightChannel = 3;
 constexpr uint32_t kBacklightMax = 16383;
 constexpr int kTextLineHeight = 16;
@@ -27,12 +30,12 @@ bool dimensions(const DisplaySpec& spec, int& width, int& height) {
 class BoardSt7735 final : public Adafruit_ST7735 {
  public:
   using Adafruit_ST7735::Adafruit_ST7735;
-  void begin(uint32_t hz = 0) override { Adafruit_ST77xx::begin(hz ? hz : kDrawingSpiHz); }
+  void begin(uint32_t hz = 0) override { Adafruit_ST77xx::begin(hz ? hz : kTftSpiHz); }
 };
 class BoardSt7789 final : public Adafruit_ST7789 {
  public:
   using Adafruit_ST7789::Adafruit_ST7789;
-  void begin(uint32_t hz = 0) override { Adafruit_ST77xx::begin(hz ? hz : kDrawingSpiHz); }
+  void begin(uint32_t hz = 0) override { Adafruit_ST77xx::begin(hz ? hz : kTftSpiHz); }
 };
 
 BoardDisplay::~BoardDisplay() { release(); }
@@ -72,7 +75,7 @@ bool BoardDisplay::begin(const DisplaySpec& spec) {
   }
   if (!panel_) { release(); return false; }
   panel_initialized_ = true;
-  panel_->setSPISpeed(kDrawingSpiHz);
+  panel_->setSPISpeed(kTftSpiHz);
   panel_->setRotation(spec_.rotation);
   panel_->invertDisplay(spec_.invert);
   if (!spi_.bus() || panel_->width() != expected_width || panel_->height() != expected_height) {
@@ -164,6 +167,56 @@ bool BoardDisplay::image(int x, int y, int width, int height, const uint16_t* pi
   panel_->drawRGBBitmap(x, y, pixels, width, height);
   return true;
 }
+
+#ifdef AI_MAKER_UNIFIED_BOARD
+bool BoardDisplay::video(int x, int y, int width, int height, uint16_t* pixels, uint32_t spi_hz,
+                         uint32_t* actual_spi_hz) {
+  if (!available() || !pixels || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+      width > panel_->width() - x || height > panel_->height() - y ||
+      !supportedTftSpiHz(spi_hz, spec_.panel)) return false;
+  if (spi_hz != kTftSpiHz) panel_->setSPISpeed(spi_hz);
+  panel_->startWrite();
+  if (actual_spi_hz && !*actual_spi_hz)
+    *actual_spi_hz = spiClockDivToFrequency(spi_.bus(), spiGetClockDiv(spi_.bus()));
+  panel_->setAddrWindow(x, y, width, height);
+  const uint32_t count = static_cast<uint32_t>(width) * height;
+  panel_->writePixels(pixels, count & ~1U, true, true);
+  if (count & 1U) {
+    // The Arduino SPI FIFO reads whole words, including the last partial word.
+    alignas(uint32_t) uint16_t tail[2]{pixels[count - 1]};
+    panel_->writePixels(tail, 1, true, true);
+  }
+  panel_->endWrite();
+  if (spi_hz != kTftSpiHz) panel_->setSPISpeed(kTftSpiHz);
+  return true;
+}
+
+bool BoardDisplay::benchmarkSpi(uint32_t spi_hz, DisplaySpiBenchmark& result) {
+  if (!available() || !supportedTftSpiHz(spi_hz, spec_.panel)) return false;
+  const int width = panel_->width(), height = panel_->height();
+  auto* pixels = static_cast<uint16_t*>(heap_caps_malloc(
+      static_cast<size_t>(width) * height * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!pixels) return false;
+
+  // High-byte-first RGB565 for red, green, blue and gray on this little-endian CPU.
+  constexpr uint16_t colors[] = {0x00f8, 0xe007, 0x1f00, 0xef7b};
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x)
+      pixels[y * width + x] = colors[x * 4 / width];
+
+  constexpr uint32_t frames = 6;
+  result = {};
+  while (result.frames < frames) {
+    const uint32_t started_us = micros();
+    if (!video(0, 0, width, height, pixels, spi_hz, &result.actual_spi_hz)) break;
+    result.write_us += static_cast<uint32_t>(micros() - started_us);
+    ++result.frames;
+    yield();
+  }
+  heap_caps_free(pixels);
+  return result.frames == frames;
+}
+#endif
 
 bool BoardDisplay::release() {
   ready_ = false;

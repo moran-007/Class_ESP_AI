@@ -99,3 +99,18 @@ wireless.role.set{role}与wireless.apply{}需要本地控制会话/维护态，�
 成功data示例为 `{"state":"commanded","physical_verified":false,"rotation":0,"width":240,"height":320,"cleared":true}`（ST7789 240×320配置，尺寸按保存面板与有效方向计算，不是自动探测分辨率）。旋转通过当前控制器原地设置方向并清黑屏，不进行冷初始化，回执不代表实物方向已确认；调用方重新绘图。ST7789 240×320方向0/2为240×320、1/3为320×240；ST7735S仍为0/2 128×160、1/3 160×128。相反方向的倒置效果需按安装观察，当前用户面板已确认0竖屏、3横屏朝向正确，协议physical_verified仍false。
 
 `device.status.display` 新增 `configured_rotation` 表示保存方向；`rotation` 表示当前有效方向，width/height使用有效尺寸，inactive时报告保存方向。旋转只存RAM，不写NVS/接线、保存页或Program；成功release、再次begin、会话关闭或租约到期恢复保存方向。清除当前页标识和临时文字覆盖，不重排模板；保存横页在竖屏 `pages.show` 返回 `CONFIG_INVALID`，切回匹配方向后可显示，保存CRC不变。实现与分层验证见[分布式控制](../docs/分布式控制.md#运行时横竖屏与44交互命令)及[验证记录](../docs/verification.md)。
+## CAM 视觉节点扩展
+
+`camera` 能力提供本地可校验的 JPEG/RGB565 单帧传输。`sd_onboard` 能力提供板载一位卡槽探测。详见[相机协议](camera-v1.md)和[SD 协议](sd-v1.md)。
+
+`camera_wifi` 能力允许在已有 USB 控制会话中授权临时 Wi-Fi 二进制帧端点。见[Wi-Fi 帧格式](camera-v1.md#wi-fi-二进制帧)。
+
+`camera_web` 能力支持 `camera.web.status` 的 USB 只读查询和 `camera.web.set` 的会话内持久开关。见[脱机网页接口](camera-v1.md#脱机网页接口)。
+
+`camera_display` 能力允许 `camera.display.status` 只读查询和 `camera.display.set` 在控制会话内保存接收板的 CAM IPv4 与格式。接收板通过 Wi-Fi 拉帧并刷新 TFT。 [ESP32 屏幕接收参数与回执](camera-v1.md#esp32-屏幕接收)
+
+`display_spi_benchmark` 能力提供 `display.benchmark_spi`。需要 USB 控制会话和已初始化的屏幕。参数 `spi_hz` 为整数 `8000000` 或 ST7789 支持的 `12000000`。回执含 `width`、`height`、`spi_hz`、`frames=6`、累计写入微秒 `write_us`、`state=commanded` 和 `physical_verified=false`。板端生成全屏 RGB565 图样。时钟错误返回 `INVALID_ARGUMENT`，写入失败返回 `HARDWARE_ERROR`。
+
+统一 N16R8 构建另支持运行时相机板型、接线与通用网页操作，见 [板载网页与相机配置](dashboard-v1.md)。
+
+`camera_sensor_config` 能力允许分别读取和保存板端型号预设。保存需本地控制会话和维护状态。详见 [相机型号预设](dashboard-v1.md#usb)。
