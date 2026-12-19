@@ -37,6 +37,7 @@ struct ProgramModel {
   std::vector<ProgramVariableSpec> variables;
   std::vector<ProgramPage> pages;
   bool has_counter = false;
+  std::string test_kind;
 };
 
 // Pure validation/compilation. The caller must also validate config with the

@@ -1,5 +1,20 @@
 # AI小创客SDK函数说明、配置与示例 V0.6
 
+<a id="program-hardware-test-api"></a>
+
+## 固化硬件自检
+
+SDK `0.18.0+distributed.1.standalone.1` 提供下表的离线构建方法。方法返回原 `Program`，不打开 USB。 `robot.program.save(flow, autostart=True)` 要求通用固件声明 `standalone_hardware_tests=true`。 [接线与代码示例](../离线硬件测试/README.md) · [最短音频示例](../examples/portable/62_autonomous_hardware_test.py)
+
+| 方法 | 默认参数与行为 |
+| --- | --- |
+| `flow.test.audio(mode="tone", *, bclk=42, ws=41, din=None, dout=None, sd=None, mic_channel="left", volume=15, frequency=440, seconds=0.5, min_peak=0)` | `tone` 播放短音，`record` 检查麦克风，`echo` 采样后回放。省略数据脚时使用 DIN21、DOUT40、功放 SD39，按模式跳过未使用方向。无功放使能脚可设置 `sd=-1`。 |
+| `flow.test.sd(mode="probe", *, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000, text="AI Maker SD test")` | `probe` 只读首扇区，`onboard` 用 CAM 的固定映射。 `files` 在外接卡的新目录写入 UTF-8 并逐字节读回比对。 |
+| `flow.test.camera(*, format="rgb565", show=False, min_luma=0, sensor_pid=0)` | 依据板端映射取帧。可检查型号或亮度。 `show=True` 将 RGB565 帧送到同一板的已声明 SPI 屏幕。 |
+| `flow.test.network(mode="wifi", *, timeout=25)` | `wifi` 核对 STA IPv4，`web` 核对本板服务，`clock` 等待有效 SNTP 时间。时限 1～30 秒。 |
+
+无效参数、放入条件分支、多项自检或 `loop=True` 抛 `ValueError`。旧固件保存前抛 `UnsupportedCapability`。固件在保存或启动时拒绝非法配置，运行结果由 `robot.program.info()["test"]` 读取。板端驱动和清理结果详见 `detail`。网络与相机预设使用原有持久化接口。 [字段与限制](../protocols/program-hardware-tests-v1.md)
+
 ## 通用板网页与相机配置
 
 | 接口 | 参数与返回 |
@@ -528,7 +543,7 @@ with Robot(port="COM5") as robot:
 
 save/enable/disable/clear任何一步失败都不自动重试，也不自动假定已经退出维护。如果保存已完成而maintenance.exit失败，必须核对状态；不要把“可能已保存”当作“下次开机已准备好”。STORAGE_ERROR不触发擦除NVS；PROGRAM_INVALID是模型/映射/限位错误；HARDWARE_ERROR要检查error与cleanup_required，不假装执行或清理完成。
 
-固化范围不包含音频、Turtle/图片、云端或任意 Python 源码执行。固件仍使用 C++，路线比较见 [MicroPython说明](MicroPython与当前方案.md)。历次构建、屏幕固化、清除恢复结果见 [验证记录](verification.md)；回执不能代替实物验收。
+普通固化步骤由 C++ 执行，支持表中列出的流程。固化测试开发版另支持受限的 [板端音频、SD、相机及网络自检](#program-hardware-test-api)。历次构建、屏幕固化和清除恢复结果见 [验证记录](verification.md)。
 
 ## 15. 开始/结束同步录制（SDK0.6.1新增，固件仍0.6.0）
 

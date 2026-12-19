@@ -1,5 +1,7 @@
 # 可复制到其他电脑的SDK示例
 
+[62 板端音频自检](62_autonomous_hardware_test.py) 将 I²S 提示音的参数保存到 Program。重新上电后由板端播放。 [单板整套测试](../../离线硬件测试/README.md)
+
 ## AI 实验室示例
 
 用 `copy_examples('AI示例')` 复制 22 个 AI 示例。可运行 [52_image_preview.py](ai_labs/52_image_preview.py) 或 [53_gesture_preview.py](ai_labs/53_gesture_preview.py) 检查电脑摄像头和预览。无线分支的 AI 示例位于 `ai_labs/`。训练与协同示例见[分支使用说明](../../docs/AI实验室分支使用说明.md)。

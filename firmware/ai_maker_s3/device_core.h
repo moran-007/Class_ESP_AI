@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include "page_model.h"
 #include "audio_types.h"
@@ -15,7 +16,7 @@
 
 namespace ai_maker {
 
-inline constexpr char kUnifiedFirmwareVersion[] = "0.12.0-dev.20";
+inline constexpr char kUnifiedFirmwareVersion[] = "0.12.0-dev.20-standalone.1";
 constexpr uint32_t kLeaseMs = 6000;
 constexpr size_t kMaxLine = 4096;
 constexpr size_t kMaxStateBytes = 4096;
@@ -239,6 +240,25 @@ class DeviceCore {
   size_t program_pc_ = 0;
   uint32_t program_wait_since_ = 0, program_wait_ms_ = 0;
   std::string program_error_;
+  struct ProgramTestResult {
+    enum class State { Idle, Running, Passed, Failed };
+    State state = State::Idle;
+    std::string kind, detail;
+    int64_t value = 0;
+  } program_test_;
+  struct ProgramAudioTest {
+    enum class Phase { Capture, Tone, Replay };
+    Phase phase = Phase::Capture;
+    std::unique_ptr<uint8_t[]> recording;
+    size_t samples = 0, position = 0;
+    int frequency = 0, peak = 0, min_peak = 0;
+  } program_audio_test_;
+  struct ProgramNetworkTest {
+    enum class Mode { Wifi, Web, Clock };
+    Mode mode = Mode::Wifi;
+    uint32_t started = 0, timeout = 0, sampled = 0;
+  } program_network_test_;
+  uint32_t program_sd_sequence_ = 0;
   std::array<ServoSpec, kMaxServos> program_previous_servos_{};
   size_t program_previous_servo_count_ = 0;
   DisplaySpec program_previous_display_;
@@ -402,6 +422,21 @@ class DeviceCore {
   bool startProgram(uint32_t now_ms, bool interactive = false);
   void tickProgram(uint32_t now_ms);
   void failProgram(const std::string& error);
+  void writeProgramTestInfo(JsonObject target) const;
+  void startProgramTest(const std::string& op, JsonObjectConst args, uint32_t now_ms);
+  void tickProgramTest(uint32_t now_ms);
+  void cancelProgramTest();
+  void finishProgramTest(bool passed, std::string detail, int64_t value = 0);
+  std::string programAudioCommand(const char* op, JsonObjectConst args);
+  void startProgramAudioTest(JsonObjectConst args);
+  void tickProgramAudioTest();
+  void finishProgramAudioTest(bool passed, std::string detail, int64_t value = 0);
+  void runProgramSdTest(JsonObjectConst args, uint32_t now_ms);
+  void runProgramCameraTest(JsonObjectConst args);
+  bool showProgramCameraFrame(const CameraFrame& frame);
+  bool programCameraTestPending() const;
+  void startProgramNetworkTest(JsonObjectConst args, uint32_t now_ms);
+  void tickProgramNetworkTest(uint32_t now_ms);
   void restoreProgramConfiguration();
   bool renderProgramCounter();
   void tickProgramCounter(uint32_t now_ms);

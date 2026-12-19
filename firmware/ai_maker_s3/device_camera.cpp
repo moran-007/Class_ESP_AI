@@ -75,7 +75,7 @@ void DeviceCore::dispatchCamera(const std::string& op, JsonObjectConst args, Jso
     data["enabled"] = camera_web_enabled_;
     data["active"] = kUnifiedBoard ?
         (dashboard_active_ && camera_web_enabled_ && session_.empty() && !maintenance_ && !storage_fault_ &&
-         !reset_pending_ && !camera_wifi_active_) : camera_web_active_;
+         !reset_pending_ && !camera_wifi_active_ && !programCameraTestPending()) : camera_web_active_;
     data["ip"] = wifi_ip_;
     data["port"] = 80;
     data["error"] = camera_web_error_;

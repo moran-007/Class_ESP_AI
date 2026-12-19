@@ -177,6 +177,7 @@ bool DeviceCore::stopOutputs() {
     camera_display_last_ = {};
   }
   program_running_ = program_boot_pending_ = program_waiting_ = false;
+  cancelProgramTest();
   program_interactive_ = false;
   program_counter_.active = false;
   clearProgramPage();
@@ -495,6 +496,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["session_pin_claims"] = true;
     caps["display_bitmap"] = true;
     if (kUnifiedBoard) {
+    caps["standalone_hardware_tests"] = true;
       caps["camera_display"] = true;
       caps["camera_display_mirror"] = true;
       caps["camera_display_spi_clock"] = true;

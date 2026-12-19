@@ -129,7 +129,8 @@ void DeviceCore::tickDashboard(uint32_t now_ms) {
   }
   if (!dashboard_active_) return;
   const bool standalone = session_.empty() && !maintenance_ && !storage_fault_ && !reset_pending_;
-  const bool camera = cameraEnabled() && camera_web_enabled_ && standalone && !camera_wifi_active_;
+  const bool camera = cameraEnabled() && camera_web_enabled_ && standalone && !camera_wifi_active_ &&
+      !programCameraTestPending();
   hardware_.enableDashboardCamera(camera);
   if (session_.empty()) updateCameraWebLed(camera, now_ms);
 

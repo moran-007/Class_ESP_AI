@@ -138,6 +138,56 @@ struct Compiler {
     if (d["rotation"].as<int>() % 2) std::swap(width, height);
     return true;
   }
+  bool testPins(JsonObjectConst args, std::initializer_list<const char*> names, size_t required) const {
+    std::bitset<49> used;
+    for (const auto* name : names) {
+      const bool optional = required == 0;
+      if (!optional) --required;
+      if (optional && number(args[name], -1, -1)) continue;
+      if (!pin(args[name])) return false;
+      const int gpio = args[name].as<int>();
+      if (used.test(gpio)) return false;
+      used.set(gpio);
+    }
+    return true;
+  }
+  bool testAction(const std::string& op, JsonObjectConst args) const {
+    if (op == "test.audio") {
+      const auto mode = args["mode"];
+      if (args.size() != 11 ||
+          !keys(args, {"mode", "bclk", "ws", "din", "dout", "sd", "mic_channel", "volume", "frequency", "duration_ms", "min_peak"}) ||
+          !testPins(args, {"bclk", "ws", "din", "dout", "sd"}, 2) ||
+          (args["mic_channel"] != "left" && args["mic_channel"] != "right") ||
+          !number(args["volume"], 0, 100) || !number(args["frequency"], 80, 4000) ||
+          !number(args["duration_ms"], 100, 2000) || !number(args["min_peak"], 0, 32767)) return false;
+      const bool input = args["din"].as<int>() >= 0, output = args["dout"].as<int>() >= 0;
+      return (mode == "tone" && !input && output) ||
+          (mode == "record" && input && !output && args["sd"] == -1) ||
+          (mode == "echo" && input && output);
+    }
+    if (op == "test.sd") {
+      const auto mode = args["mode"];
+      if (mode == "onboard") return args.size() == 1;
+      const bool files = mode == "files";
+      return (files || mode == "probe") && args.size() == (files ? 10U : 9U) &&
+          keys(args, {"mode", "clk", "cmd", "d0", "d1", "d2", "d3", "cd", "frequency_khz", "text"}) &&
+          testPins(args, {"clk", "cmd", "d0", "d1", "d2", "d3", "cd"}, 6) &&
+          number(args["frequency_khz"], 400, 20000) && (files ?
+          string(args["text"], 128) && utf8(args["text"]) : args["text"].isUnbound());
+    }
+    if (op == "test.camera") {
+      const auto format = args["format"];
+      int width = 0, height = 0;
+      return args.size() == 4 && keys(args, {"format", "show", "min_luma", "sensor_pid"}) &&
+          (format == "auto" || format == "jpeg" || format == "rgb565") && args["show"].is<bool>() &&
+          number(args["min_luma"], 0, 255) && number(args["sensor_pid"], 0, 65535) &&
+          ((!args["show"].as<bool>() && args["min_luma"] == 0) || format == "rgb565") &&
+          (!args["show"].as<bool>() || displaySize(width, height));
+    }
+    return op == "test.network" && args.size() == 2 && keys(args, {"mode", "timeout_ms"}) &&
+        (args["mode"] == "wifi" || args["mode"] == "web" || args["mode"] == "clock") &&
+        number(args["timeout_ms"], 1000, 30000);
+  }
   bool action(const std::string& op, JsonObjectConst args) const {
     if (model.schema_version == 2) {
       if (op == "pages.show") return keys(args, {"id"}) && page(args["id"]);
@@ -270,8 +320,13 @@ struct Compiler {
         model.has_counter = true;
       }
       const bool condition = op == "if.digital" || op == "if.analog" || (model.schema_version == 2 && op == "if.variable");
+      const bool test = op.compare(0, 5, "test.") == 0;
+      if (test && (depth != 0 || !model.test_kind.empty()))
+        return fail("A Program may have one diagnostic in its root steps");
       if (!(condition ? keys(node, {"op", "args", "then", "else"}) : keys(node, {"op", "args"})) ||
-          !action(op, node["args"].as<JsonObjectConst>())) return fail("Unsupported or invalid program action arguments");
+          !(test ? testAction(op, node["args"].as<JsonObjectConst>()) :
+                   action(op, node["args"].as<JsonObjectConst>()))) return fail("Unsupported or invalid program action arguments");
+      if (test) model.test_kind = op.substr(5);
       const size_t index = model.instructions.size();
       model.instructions.push_back({op, json(node["args"]), 0});
       if (condition) {

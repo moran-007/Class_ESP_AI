@@ -19,6 +19,7 @@ _COLORS = {'black': 0, 'white': 65535, 'red': 63488, 'green': 2016,
            'blue': 31, 'yellow': 65504, 'cyan': 2047, 'magenta': 63519}
 _OPERATORS = ('<', '<=', '==', '!=', '>=', '>')
 _INPUTS = ('input', 'input_pullup', 'input_pulldown')
+_TEST_OPERATIONS = ('test.audio', 'test.sd', 'test.camera', 'test.network')
 
 
 def _int(value, label, low, high):
@@ -130,6 +131,72 @@ def _config(config):
     return occupied, names, width, height
 
 
+def _test_pins(args, required, optional=()):
+    assigned = []
+    for key in required + optional:
+        pin = args[key]
+        if key in optional and type(pin) is int and pin == -1:
+            continue
+        assigned.append(_pin(pin))
+    if len(set(assigned)) != len(assigned):
+        raise ValueError('自检外设的信号 GPIO 不能重复')
+    return assigned
+
+
+def _test_arguments(op, args):
+    if op == 'test.audio':
+        _fields(args, ('mode', 'bclk', 'ws', 'din', 'dout', 'sd', 'mic_channel',
+                       'volume', 'frequency', 'duration_ms', 'min_peak'), op)
+        mode = args['mode']
+        if mode not in ('tone', 'record', 'echo'):
+            raise ValueError('音频自检 mode 须为 tone、record 或 echo')
+        pins = _test_pins(args, ('bclk', 'ws'), ('din', 'dout', 'sd'))
+        if (args['din'] != -1) != (mode in ('record', 'echo')):
+            raise ValueError('record 和 echo 需要麦克风 DIN，tone 的 DIN 须为 -1')
+        if (args['dout'] != -1) != (mode in ('tone', 'echo')) or mode == 'record' and args['sd'] != -1:
+            raise ValueError('tone 和 echo 需要 DOUT，record 的 DOUT 和 SD 须为 -1')
+        if args['mic_channel'] not in ('left', 'right'):
+            raise ValueError('mic_channel 须为 left 或 right')
+        _int(args['volume'], 'volume', 0, 100)
+        _int(args['frequency'], 'frequency', 80, 4000)
+        _int(args['duration_ms'], 'duration_ms', 100, 2000)
+        _int(args['min_peak'], 'min_peak', 0, 32767)
+        return pins
+    if op == 'test.sd':
+        mode = args.get('mode') if type(args) is dict else None
+        if mode == 'onboard':
+            _fields(args, ('mode',), op)
+            return ()
+        if mode not in ('probe', 'files'):
+            raise ValueError('SD 自检 mode 须为 probe、onboard 或 files')
+        signals = ('clk', 'cmd', 'd0', 'd1', 'd2', 'd3')
+        _fields(args, ('mode', *signals, 'cd', 'frequency_khz') + (('text',) if mode == 'files' else ()), op)
+        pins = _test_pins(args, signals, ('cd',))
+        _int(args['frequency_khz'], 'frequency_khz', 400, 20000)
+        if mode == 'files':
+            text = args['text']
+            _text(text)
+            if len(text.encode('utf-8')) > 128:
+                raise ValueError('SD 自检文本最多 128 个 UTF-8 字节')
+        return pins
+    if op == 'test.camera':
+        _fields(args, ('format', 'show', 'min_luma', 'sensor_pid'), op)
+        if args['format'] not in ('auto', 'jpeg', 'rgb565'):
+            raise ValueError('相机自检 format 须为 auto、jpeg 或 rgb565')
+        if type(args['show']) is not bool:
+            raise ValueError('show 须为 bool')
+        _int(args['min_luma'], 'min_luma', 0, 255)
+        _int(args['sensor_pid'], 'sensor_pid', 0, 65535)
+        if args['format'] != 'rgb565' and (args['show'] or args['min_luma']):
+            raise ValueError('相机自检显示和亮度阈值需要 rgb565')
+        return ()
+    _fields(args, ('mode', 'timeout_ms'), op)
+    if args['mode'] not in ('wifi', 'web', 'clock'):
+        raise ValueError('网络自检 mode 须为 wifi、web 或 clock')
+    _int(args['timeout_ms'], 'timeout_ms', 1000, 30000)
+    return ()
+
+
 def _validate(project):
     if type(project) is not dict or type(project.get('schema_version')) is not int or project['schema_version'] not in (1, 2):
         raise ValueError('program schema_version须为1或2')
@@ -138,6 +205,7 @@ def _validate(project):
             ('schema_version', 'config', 'variables', 'pages', 'steps'), 'program')
     occupied, servos, width, height = _config(project['config'])
     count = 0
+    has_test = False
     variables, pages = set(), set()
     if version == 2:
         if type(project['variables']) is not list or len(project['variables']) > 8:
@@ -167,7 +235,7 @@ def _validate(project):
     def coordinate(value, label, maximum): _int(value, label, 0, maximum - 1)
 
     def steps(items, depth, required=True, page=False):
-        nonlocal count
+        nonlocal count, has_test
         if type(items) is not list or required and not items:
             raise ValueError('steps/then须为非空数组')
         for index, step in enumerate(items):
@@ -194,7 +262,15 @@ def _validate(project):
                 if 'else' in step: steps(step['else'], depth + 1, False)
                 continue
             _fields(step, ('op', 'args'), 'step')
-            if op in ('variable.set', 'variable.add'):
+            if op in _TEST_OPERATIONS:
+                if depth or has_test:
+                    raise ValueError('每个固化程序只可在主流程中放置一项硬件自检')
+                has_test = True
+                if occupied.intersection(_test_arguments(op, args)):
+                    raise ValueError('自检引脚与程序的屏幕或舵机引脚冲突')
+                if op == 'test.camera' and args['show'] and not width:
+                    raise ValueError('相机自检显示前须配置 Program 屏幕')
+            elif op in ('variable.set', 'variable.add'):
                 if version != 2: raise ValueError('变量操作需要schema2')
                 key = 'value' if op == 'variable.set' else 'delta'
                 _fields(args, ('name', key), op)
@@ -310,6 +386,7 @@ class Program:
         self.display = _Display(self)
         self.variables = _Variables(self)
         self.pages = _ProgramPages(self)
+        self.test = _HardwareTests(self)
 
     def _append(self, op, args):
         self._steps.append({'op': op, 'args': args})
@@ -366,6 +443,54 @@ class Program:
         result._config, result._steps = value['config'], value['steps']
         result._variables, result._pages = value.get('variables', []), value.get('pages', [])
         return result
+
+
+class _HardwareTests:
+    """Build a one-shot board diagnostic for the standalone test firmware."""
+
+    def __init__(self, program):
+        self._program = program
+
+    def _append(self, op, args):
+        _test_arguments(op, args)
+        return self._program._append(op, args)
+
+    def audio(self, mode='tone', *, bclk=42, ws=41, din=None, dout=None, sd=None,
+              mic_channel='left', volume=15, frequency=440, seconds=0.5, min_peak=0):
+        """Generate a tone, sample the microphone, or record and play once."""
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0.1 <= seconds <= 2:
+            raise ValueError('音频自检 seconds 须为 0.1～2 秒')
+        if din is None:
+            din = -1 if mode == 'tone' else 21
+        if dout is None:
+            dout = -1 if mode == 'record' else 40
+        if sd is None:
+            sd = -1 if mode == 'record' else 39
+        return self._append('test.audio', dict(mode=mode, bclk=bclk, ws=ws, din=din, dout=dout,
+                            sd=sd, mic_channel=mic_channel, volume=volume, frequency=frequency,
+                            duration_ms=round(seconds * 1000), min_peak=min_peak))
+
+    def sd(self, mode='probe', *, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5,
+           frequency_khz=20000, text='AI Maker SD test'):
+        """Probe a card or write and verify one text file in a new test folder."""
+        args = dict(mode=mode)
+        if mode != 'onboard':
+            args.update(clk=clk, cmd=cmd, d0=d0, d1=d1, d2=d2, d3=d3, cd=cd,
+                        frequency_khz=frequency_khz)
+        if mode == 'files':
+            args['text'] = text
+        return self._append('test.sd', args)
+
+    def camera(self, *, format='rgb565', show=False, min_luma=0, sensor_pid=0):
+        """Capture a local frame with optional RGB565 display and brightness check."""
+        return self._append('test.camera', dict(format=format, show=show, min_luma=min_luma,
+                                                sensor_pid=sensor_pid))
+
+    def network(self, mode='wifi', *, timeout=25):
+        """Wait for a saved Wi-Fi association, board web service, or SNTP time."""
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 1 <= timeout <= 30:
+            raise ValueError('网络自检 timeout 须为 1～30 秒')
+        return self._append('test.network', dict(mode=mode, timeout_ms=round(timeout * 1000)))
 
 
 class _LED:
@@ -825,6 +950,11 @@ class Programs:
         if not isinstance(program, Program): raise ValueError('save须传Program；不能序列化任意Python函数')
         if type(loop) is not bool or type(autostart) is not bool: raise ValueError('loop/autostart须为bool')
         value = program.to_dict()
+        if any(step['op'] in _TEST_OPERATIONS for step in value['steps']):
+            if loop:
+                raise ValueError('固化硬件自检只执行一次，请使用 loop=False')
+            if self._robot._info.get('capabilities', {}).get('standalone_hardware_tests') is not True:
+                raise UnsupportedCapability('当前固件未声明 standalone_hardware_tests')
         if value['schema_version'] == 2 and self._robot._info.get('capabilities', {}).get('standalone_page_program') is not True:
             raise UnsupportedCapability('该固件不支持后台变量与固化页面；需要standalone_page_program能力')
         if any(step['op'] == 'display.clock' for page in value.get('pages', ()) for step in page['steps']):
