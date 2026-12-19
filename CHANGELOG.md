@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.12.0-dev.20-standalone.1 与 SDK 0.18.0+distributed.1.standalone.1（本地开发）
+
+- N16R8 通用构建新增 `Program.test`。保存后可在启动时执行音频、SD、相机或网络检查，使用板载 RGB 和只读 `program.info` 回执反馈结果。
+- 提供 50 个单板联动与启动自检脚本，包含可编辑的接线和观察条件。 [离线硬件测试](离线硬件测试/README.md)
+
 ## 0.12.0-dev.20 通用 CAM 固件预发布
 
 - ST7789 增加 15 MHz SPI 请求档，测速回执附上由硬件分频读回的 `actual_spi_hz`。SDK 和便携例程支持档位测速及保存。

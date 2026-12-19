@@ -91,6 +91,7 @@ bool DeviceCore::wirelessIndicatorConflict(const WirelessIndicatorSpec& spec) co
 
 bool DeviceCore::programIndicatorConflict(const ProgramModel& model) const {
   if (wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Off) return false;
+  if (wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Rgb && !model.test_kind.empty()) return true;
   if (wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Gpio) {
     JsonDocument config;
     if (deserializeJson(config, model.config_json)) return true;
@@ -105,6 +106,12 @@ bool DeviceCore::programIndicatorConflict(const ProgramModel& model) const {
       if (wireless_indicator_.mode == WirelessIndicatorSpec::Mode::Rgb &&
           (instruction.op == "led.set" || instruction.op == "led.off")) return true;
       if (wireless_indicator_.mode != WirelessIndicatorSpec::Mode::Gpio) continue;
+      if (instruction.op == "test.audio" || instruction.op == "test.sd") {
+        JsonDocument args;
+        if (deserializeJson(args, instruction.args_json)) return true;
+        for (const char* field : {"bclk", "ws", "din", "dout", "sd", "clk", "cmd", "d0", "d1", "d2", "d3", "cd"})
+          if (args[field].is<int>() && args[field].as<int>() == wireless_indicator_.pin) return true;
+      }
       if (instruction.op != "gpio.setup" && instruction.op != "gpio.read" && instruction.op != "gpio.write" &&
           instruction.op != "gpio.release" && instruction.op != "adc.read" && instruction.op != "pwm.write" &&
           instruction.op != "if.digital" && instruction.op != "if.analog") continue;

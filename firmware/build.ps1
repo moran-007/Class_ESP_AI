@@ -83,7 +83,7 @@ $manifest = [ordered]@{
     firmware_family = 'ai-maker-s3'
     firmware_version = switch ($Board) {
         'n16r8-cam' { '0.12.0-dev.8-cam' }
-        'n16r8-unified' { '0.12.0-dev.20' }
+        'n16r8-unified' { '0.12.0-dev.20-standalone.1' }
         default { '0.12.0-dev.2' }
     }
     board = $Board

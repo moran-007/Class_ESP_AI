@@ -50,6 +50,9 @@ bool DeviceCore::validateProgram(const std::string& source, ProgramModel& out, s
   if (kUnifiedBoard)
     for (size_t pin = 0; pin < reserved.size(); ++pin) reserved.set(pin, pinReserved(static_cast<int>(pin)));
   if (!parseProgram(source, candidate, error, reserved)) return false;
+  if (!candidate.test_kind.empty() && !kUnifiedBoard) {
+    error = "Standalone diagnostics need the unified firmware"; return false;
+  }
   JsonDocument config;
   if (deserializeJson(config, candidate.config_json)) { error = "Invalid program configuration"; return false; }
   std::array<ServoSpec, kMaxServos> servos{}; size_t count = 0; DisplaySpec display;
@@ -86,6 +89,9 @@ void DeviceCore::loadProgram() {
   if (program_.has_counter && record["loop"].as<bool>()) {
     program_ = ProgramModel{}; program_error_ = "Counter programs cannot use root loop"; return;
   }
+  if (!program_.test_kind.empty() && record["loop"].as<bool>()) {
+    program_ = ProgramModel{}; program_error_ = "Diagnostic programs cannot use root loop"; return;
+  }
   program_enabled_ = record["enabled"]; program_loop_ = record["loop"];
   program_boot_pending_ = program_enabled_ && !maintenance_ && !storage_fault_;
 }
@@ -99,6 +105,7 @@ void DeviceCore::writeProgramInfo(JsonObject target) const {
   target["schema_version"] = program_.schema_version;
   target["interactive"] = program_interactive_;
   target["page"] = program_page_;
+  if (kUnifiedBoard) writeProgramTestInfo(target["test"].to<JsonObject>());
   auto variables = target["variables"].to<JsonObject>();
   for (const auto& variable : program_variables_) variables[variable.name] = variable.value;
   auto counter = target["counter"].to<JsonObject>();
@@ -119,8 +126,8 @@ bool DeviceCore::startProgram(uint32_t now_ms, bool interactive) {
   if (programIndicatorConflict(program_)) {
     program_error_ = "RESOURCE_CONFLICT: Saved program uses the wireless indicator output"; return false;
   }
-  if (interactive && (program_.schema_version != 2 || session_.empty())) {
-    program_error_ = "Interactive mode requires schema2 and an owning USB session"; return false;
+  if (interactive && (program_.schema_version != 2 || session_.empty() || !program_.test_kind.empty())) {
+    program_error_ = "Interactive mode requires schema2 without a diagnostic and an owning USB session"; return false;
   }
   if (!stopOutputs()) { program_error_ = "Output cleanup failed before program start"; return false; }
   JsonDocument config;
@@ -137,6 +144,7 @@ bool DeviceCore::startProgram(uint32_t now_ms, bool interactive) {
   program_context_active_ = program_running_ = true;
   program_interactive_ = interactive;
   program_counter_ = ProgramCounter{};
+  program_test_ = ProgramTestResult{};
   program_variables_.clear();
   for (const auto& spec : program_.variables)
     program_variables_.push_back({spec.name, spec.start, spec.step, spec.interval_ms, now_ms});
@@ -187,6 +195,7 @@ void DeviceCore::tickProgram(uint32_t now_ms) {
   if (!program_running_) return;
   if (maintenance_ || storage_fault_) { failProgram("Program interrupted by maintenance or storage fault"); return; }
   if (program_.schema_version == 2 && !tickProgramVariables(now_ms)) return;
+  if (program_test_.state == ProgramTestResult::State::Running) { tickProgramTest(now_ms); return; }
   if (program_counter_.active) { tickProgramCounter(now_ms); return; }
   if (program_waiting_) {
     if (static_cast<uint32_t>(now_ms - program_wait_since_) < program_wait_ms_) return;
@@ -209,6 +218,9 @@ void DeviceCore::tickProgram(uint32_t now_ms) {
     if (instruction.op == "jump") { program_pc_ = instruction.target; continue; }
     JsonDocument args;
     if (deserializeJson(args, instruction.args_json)) { failProgram("Invalid compiled arguments"); return; }
+    if (instruction.op.compare(0, 5, "test.") == 0) {
+      startProgramTest(instruction.op, args.as<JsonObjectConst>(), now_ms); return;
+    }
     if (instruction.op == "pages.show") {
       const std::string id = args["id"].as<std::string>();
       if (program_page_ != id || !display_active_) {
@@ -354,8 +366,8 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
     const bool interactive = has_interactive && args["interactive"].as<bool>();
     if (maintenance_ || storage_fault_) return rejectProgram(response, "MAINTENANCE_REQUIRED", "Leave maintenance with valid storage before starting");
     if (program_.canonical.empty()) return rejectProgram(response, "DEVICE_NOT_FOUND", "No saved program");
-    if (interactive && program_.schema_version != 2)
-      return rejectProgram(response, "PROGRAM_INVALID", "Interactive mode requires schema2");
+    if (interactive && (program_.schema_version != 2 || !program_.test_kind.empty()))
+      return rejectProgram(response, "PROGRAM_INVALID", "Interactive mode requires schema2 without a diagnostic");
     if (programIndicatorConflict(program_))
       return rejectProgram(response, "RESOURCE_CONFLICT", "Saved program uses the wireless indicator output; disable the indicator before starting");
     if (!startProgram(now_ms, interactive)) return rejectProgram(response, "HARDWARE_ERROR", program_error_);
@@ -375,6 +387,8 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
     if (programIndicatorConflict(next)) return rejectProgram(response, "RESOURCE_CONFLICT", "Program uses the wireless indicator output");
     enabled = args["autostart"]; loop = args["loop"];
     if (next.has_counter && loop) return rejectProgram(response, "PROGRAM_INVALID", "Counter runs continuously; use loop=false");
+    if (!next.test_kind.empty() && loop)
+      return rejectProgram(response, "PROGRAM_INVALID", "Standalone diagnostics require loop=false");
   } else {
     if (!fields(args, {})) return rejectProgram(response, "INVALID_ARGUMENT", "Unknown program arguments");
     if (op == "program.enable" && next.canonical.empty()) return rejectProgram(response, "DEVICE_NOT_FOUND", "No saved program");
@@ -387,6 +401,7 @@ void DeviceCore::dispatchProgram(const std::string& op, JsonObjectConst args, Js
     return rejectProgram(response, "STORAGE_ERROR", "Program was not confirmed saved; previous in-memory program retained, no automatic retry");
   program_ = std::move(next); program_enabled_ = enabled; program_loop_ = loop;
   program_variables_.clear();
+  if (op == "program.save" || op == "program.clear") program_test_ = ProgramTestResult{};
   if (op == "program.clear") program_counter_ = ProgramCounter{};
   program_pc_ = 0; program_error_.clear(); writeProgramInfo(data);
 }

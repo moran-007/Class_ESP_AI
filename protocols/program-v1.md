@@ -8,6 +8,8 @@ SDK0.6.1增加begin/end同步预览录制，这是纯电脑端构建流程，**�
 
 固件/SDK0.6.0本地开发能力；USB协议仍为v1，设备能力`standalone_program=true`才支持本协议。不是任意Python、JavaScript或源代码执行接口。当前GitHub0.5.0附件不具备本能力。
 
+N16R8 固化测试开发版额外声明 `standalone_hardware_tests`，可用同一个 Program 槽保存板端 [音频、SD、相机和网络自检](program-hardware-tests-v1.md)。原流程及 USB 往返规则继续适用。
+
 ## 1. 程序模型
 
 ```json
@@ -46,7 +48,7 @@ config沿用`config.apply`模型：schema_version1、servos数组及可选displa
 | display.counter（0.7） | name、start、step、interval_ms、x、y、width、height、color、background；根steps最后唯一一个，禁止分支，持续运行 |
 | wait | ms整数1～60000；调度等待，不阻塞整个USB处理循环 |
 
-不接受录放音频、图片像素、Turtle、网页代码、云端请求或任意源代码。没有由外部模型指定的跳转地址；内部jump只由验证后的条件编译器生成。
+普通步骤只允许表中指令。固化测试开发版提供另行声明的 [板端自检](program-hardware-tests-v1.md)。外部模型无直接跳转地址，内部 jump 由验证后的条件编译器生成。
 
 条件节点额外有then及可选else：
 

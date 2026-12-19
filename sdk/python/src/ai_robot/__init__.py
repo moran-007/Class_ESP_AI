@@ -32,4 +32,4 @@ __all__ = [
     "Vision", "recognize_image", "recognize_gesture", "prepare_vision_models", "check_vision_models",
     "ImageTrainer", "open_lab", "open_labs", "copy_examples",
 ]
-__version__ = "0.18.0+distributed.1"
+__version__ = "0.18.0+distributed.1.standalone.1"

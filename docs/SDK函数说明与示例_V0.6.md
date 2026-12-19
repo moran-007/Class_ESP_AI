@@ -2,7 +2,7 @@
 
 本手册按用途组织 `ai_robot` 的公开入口、设备对象、数据类型与错误，记录方法签名、返回值、能力条件和可复制示例。配线、安装与完整操作流程见 [开发指南](开发指南.md)。
 
-版本基准为本分支 SDK `0.18.0+distributed.1` 和 N16R8 通用固件开发预发布 `0.12.0-dev.20`。文中的旧版本号标注能力引入、兼容接口或当时的测试版本。使用某一板端功能前，以 `robot.get_info()["capabilities"]` 的回报判断可用性。SDK 导入名为 `ai_robot`。 [固件预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20)
+版本基准为本分支源码 SDK `0.18.0+distributed.1.standalone.1` 和 N16R8 通用固件源码 `0.12.0-dev.20-standalone.1`。文中的旧版本号标注能力引入、兼容接口或当时的测试版本。使用某一板端功能前，以 `robot.get_info()["capabilities"]` 的回报判断可用性。SDK 导入名为 `ai_robot`。 [固件预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20)
 
 目录采用「功能类别 → 接口、类或专题」的组织方式。 [Python 标准库参考目录](https://docs.python.org/zh-cn/3/library/index.html)
 
@@ -33,6 +33,7 @@
 - [板端程序与自动执行](#板端程序与自动执行)
   - [Program — 构建板端流程](#program--构建板端流程) — 流程动作、条件和序列化
   - [Robot.program — 保存、控制和查询](#robotprogram--保存控制和查询) — 运行控制和保存状态
+  - [固化硬件自检](#program-hardware-test-api) — 脱机测试音频、SD、相机和网络
   - [Robot.program — 同步录制动作](#robotprogram--同步录制动作) — 录制开始、结束和取消
   - [板端持续累加显示](#板端持续累加显示) — 计数器参数与流程约束
   - [固化页面与后台变量](#固化页面与后台变量) — 页面定义、变量条件、流程及持久化
@@ -570,7 +571,22 @@ with Robot(port="COM5") as robot:
 
 save/enable/disable/clear任何一步失败都不自动重试，也不自动假定已经退出维护。如果保存已完成而maintenance.exit失败，必须核对状态；不要把“可能已保存”当作“下次开机已准备好”。STORAGE_ERROR不触发擦除NVS；PROGRAM_INVALID是模型/映射/限位错误；HARDWARE_ERROR要检查error与cleanup_required，不假装执行或清理完成。
 
-固化范围不包含音频、Turtle/图片、云端或任意 Python 源码执行。固件仍使用 C++，路线比较见 [MicroPython说明](MicroPython与当前方案.md)。历次构建、屏幕固化、清除恢复结果见 [验证记录](verification.md)；回执不能代替实物验收。
+普通固化流程由板端 C++ 执行。固化测试开发版还支持 [板端音频、SD、相机及网络自检](#program-hardware-test-api)。历次构建、屏幕固化和清除恢复结果见 [验证记录](verification.md)。
+
+<a id="program-hardware-test-api"></a>
+
+### 固化硬件自检
+
+本分支的 SDK 提供下表的离线构建方法。方法返回原 `Program`，不打开 USB。 `robot.program.save(flow, autostart=True)` 要求通用固件声明 `standalone_hardware_tests=true`。 [接线与代码示例](../离线硬件测试/README.md) · [最短音频示例](../examples/portable/62_autonomous_hardware_test.py)
+
+| 方法 | 默认参数与行为 |
+| --- | --- |
+| `flow.test.audio(mode="tone", *, bclk=42, ws=41, din=None, dout=None, sd=None, mic_channel="left", volume=15, frequency=440, seconds=0.5, min_peak=0)` | `tone` 播放短音，`record` 检查麦克风，`echo` 采样后回放。省略数据脚时使用 DIN21、DOUT40、功放 SD39，按模式跳过未使用方向。无功放使能脚可设置 `sd=-1`。 |
+| `flow.test.sd(mode="probe", *, clk=1, cmd=8, d0=13, d1=2, d2=9, d3=12, cd=5, frequency_khz=20000, text="AI Maker SD test")` | `probe` 只读首扇区，`onboard` 用 CAM 的固定映射。 `files` 在外接卡的新目录写入 UTF-8 并逐字节读回比对。 |
+| `flow.test.camera(*, format="rgb565", show=False, min_luma=0, sensor_pid=0)` | 依据板端映射取帧。可检查型号或亮度。 `show=True` 将 RGB565 帧送到同一板的已声明 SPI 屏幕。 |
+| `flow.test.network(mode="wifi", *, timeout=25)` | `wifi` 核对 STA IPv4，`web` 核对本板服务，`clock` 等待有效 SNTP 时间。时限 1～30 秒。 |
+
+无效参数、放入条件分支、多项自检或 `loop=True` 抛 `ValueError`。旧固件保存前抛 `UnsupportedCapability`。固件在保存或启动时拒绝非法配置，运行结果由 `robot.program.info()["test"]` 读取。板端驱动和清理结果详见 `detail`。网络与相机预设使用原有持久化接口。 [字段与限制](../protocols/program-hardware-tests-v1.md)
 
 <a id="15-开始结束同步录制sdk061新增固件仍060"></a>
 
