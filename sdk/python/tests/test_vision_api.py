@@ -162,6 +162,19 @@ class VisionTests(unittest.TestCase):
         self.assertEqual((self.gesture_closed, self.captures[0].released), (1,1))
         self.assertEqual(self.options[0][1]['num_hands'], 2)
 
+    def test_external_gesture_frame_reuses_model_without_opening_pc_camera(self):
+        with vision.Vision(model_dir=self.folder) as recognizer:
+            for number in ("1", "2"):
+                frame = Frame(bytes([255, 0, 0]) * 12, 4, 3, "rgb24", number, "board-camera:test")
+                result = self.keep(recognizer.gesture_frame(frame))
+                self.assertEqual((result["label"], result["frame_id"], result["source"]),
+                                 ("Thumb_Up", number, frame.source))
+            with self.assertRaises(ValueError):
+                recognizer.gesture_frame(None)
+        self.assertEqual(self.captures, [])
+        self.assertLess(*self.stamps)
+        self.assertEqual(self.gesture_closed, 1)
+
     def test_unknown_low_score_out_of_frame_and_stale_frames_return_no_label(self):
         for raw in (hand('None'), hand(score=.1), hand(count=0)):
             self.assertFalse(vision._gesture_decision(raw,.65)['accepted'])

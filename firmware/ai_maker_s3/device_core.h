@@ -13,10 +13,11 @@
 #include "camera_types.h"
 #include "camera_display.h"
 #include "web_dashboard.h"
+#include "voice_assistant_types.h"
 
 namespace ai_maker {
 
-inline constexpr char kUnifiedFirmwareVersion[] = "0.12.0-dev.20-standalone.1";
+inline constexpr char kUnifiedFirmwareVersion[] = "0.12.0-dev.21";
 constexpr uint32_t kLeaseMs = 6000;
 constexpr size_t kMaxLine = 4096;
 constexpr size_t kMaxStateBytes = 4096;
@@ -121,6 +122,12 @@ class Hardware {
   virtual CameraDisplayFrame takeCameraDisplayFrame() { return {}; }
   virtual void returnCameraDisplayFrame() {}
   virtual CameraDisplayFeed cameraDisplayFeed() const { return {}; }
+  virtual bool loadVoiceAssistant(std::string&) { return false; }
+  virtual bool saveVoiceAssistant(const std::string&) { return false; }
+  virtual VoicePcm allocateVoicePcm(size_t) { return {}; }
+  virtual bool startVoiceDialogue(const StandaloneVoiceConfig&, VoicePcm) { return false; }
+  virtual VoiceGatewayResult takeVoiceDialogue() { return {}; }
+  virtual void cancelVoiceDialogue() {}
   virtual std::string loadDashboard() { return {}; }
   virtual bool saveDashboard(const std::string&) { return false; }
   virtual std::string loadDashboardAccess() { return {}; }
@@ -327,6 +334,7 @@ class DeviceCore {
   void tickClock(uint32_t now_ms);
   void writeClockInfo(JsonObject target) const;
   void dispatchClock(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  bool applyEffectiveClock(const ClockSpec& spec);
 
   void dispatch(JsonObjectConst request, JsonDocument& response, uint32_t now_ms);
   void dispatchRestore(JsonObjectConst args, JsonDocument& response);
@@ -392,7 +400,33 @@ class DeviceCore {
   uint32_t camera_web_attempt_ms_ = 0;
   void tickCameraWeb(uint32_t now_ms);
   void updateCameraWebLed(bool active, uint32_t now_ms);
+  enum class VoicePhase { Ready, WaitingWifi, WaitingClock, Recording, WaitingReply, Playing, Error };
+  StandaloneVoiceConfig voice_config_;
+  VoicePhase voice_phase_ = VoicePhase::Ready;
+  bool voice_active_ = false, voice_button_armed_ = false;
+  int voice_button_raw_ = -1, voice_button_stable_ = -1;
+  uint32_t voice_button_since_ = 0, voice_retry_ms_ = 0;
+  const char* voice_error_ = "";
+  VoicePcm voice_pcm_;
+  size_t voice_offset_ = 0;
+  void loadVoiceAssistant();
+  void dispatchVoiceAssistant(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  bool voicePaused() const;
+  bool voicePinsAvailable(const StandaloneVoiceConfig& spec) const;
+  void tickVoiceAssistant(uint32_t now_ms);
+  bool startVoiceAssistant(uint32_t now_ms);
+  bool voiceButtonPressed(uint32_t now_ms);
+  void stopVoiceAssistant();
+  void finishVoiceRound(const char* error = "", const VoiceGatewayResult* reply = nullptr);
+  void drawVoiceReply(const VoiceGatewayResult& reply, const std::string& title);
+  void drawVoiceText(const std::string& title, const std::string& body = {});
+
   std::string camera_display_host_;
+  std::string live_display_host_;
+  std::array<std::string, 2> live_display_lines_;
+  uint32_t live_display_overlay_at_ = 0, live_display_frame_at_ = 0;
+  uint32_t live_display_overlay_drawn_ = 0;
+  bool live_display_overlay_valid_ = false, live_display_overlay_dirty_ = false;
   CameraFormat camera_display_format_ = CameraFormat::Jpeg;
   const char* camera_display_error_ = "";
   bool camera_display_active_ = false, camera_display_mirror_x_ = false;
@@ -405,6 +439,8 @@ class DeviceCore {
   void tickCameraDisplay(uint32_t now_ms);
   void writeCameraDisplay(JsonObject) const;
   void dispatchCameraDisplay(const std::string&, JsonObjectConst, JsonDocument&);
+  void dispatchLiveDisplay(const std::string&, JsonObjectConst, JsonDocument&, uint32_t now_ms);
+  bool drawLiveDisplayOverlay(int width, int top, uint32_t now_ms);
   void loadDashboard();
   void tickDashboard(uint32_t);
   void dispatchDashboard(const std::string&, JsonObjectConst, JsonDocument&);

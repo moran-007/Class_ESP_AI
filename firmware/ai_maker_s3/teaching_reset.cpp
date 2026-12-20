@@ -94,7 +94,7 @@ bool writeTask(Preferences& system, const ResetTask& task) {
 }
 
 bool noWorkspaceKeys(Preferences& data) {
-  for (const char* key : {"state", "program", "page0", "page1"}) if (data.isKey(key)) return false;
+  for (const char* key : {"state", "program", "page0", "page1", "voice_assistant"}) if (data.isKey(key)) return false;
   return true;
 }
 

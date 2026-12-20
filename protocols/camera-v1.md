@@ -75,7 +75,17 @@ HTTP 仅提供 `GET /` 和 `GET /frame`，客户端源 IPv4 须在 CAM 板的 ST
 
 接收端按记录长度读满再校验。记录边界和 HTTP 分块无关。每个发送任务在下一次发送前获取最新帧，已经发出部分数据的帧仍须完成，写超时则关闭连接。单台 CAM 提供两个 JPEG 观看槽位，`/stream` 和 `/preview` 共用槽位，超限返回 HTTP 503 与 `CAMERA_STREAM_BUSY`。相机网页未启用或被 USB 控制接管时返回 503 与 `CAMERA_STREAM_UNAVAILABLE`，缓冲区或任务分配失败为 `CAMERA_STREAM_MEMORY`，首帧等候超时为 `CAMERA_STREAM_START_TIMEOUT`。镜头缺少 JPEG 或型号预设不符时报 `CAMERA_FORMAT_UNSUPPORTED` 或 `CAMERA_SENSOR_MISMATCH`。采集故障使用相机驱动的错误码。连接中断、校验失败或持续无帧时重新连接。高分辨率单拍与 RGB565 可能暂停 JPEG 生产。已保存 OV3660 预设的板在相机网页可用时提前启动采集。其他传感器可用支持原生 JPEG 的镜头请求 `/stream` 或 `/preview` 启动，之后保持采集直到相机网页停用或被接管。旧 `/preview` 保留每条记录的两个大端字段及最多 6 帧边界。
 
+电脑识别用的 `BoardCameraFeed` 消费这些已有 HTTP 帧。默认先请求 `/stream`，路由不可用（404、405、501）时依次尝试 JPEG 批帧和单帧，镜头明确不支持 JPEG 时使用 RGB565 `/frame`。`CAMERA_STREAM_BUSY` 只重连当前请求，不切换采集格式。SDK 保留最新一帧待解码，JPEG 序号跳过旧帧不会累积识别任务。识别结果通过电脑的 JSON 和可选 USB 屏幕输出。 [便携示例](../examples/portable/63_board_vision.py)
+
+### RGB565 长连接
+
+新版通用固件在现有 `GET /stream` 增加 `?format=rgb565&size=160x120` 和 `?format=rgb565&size=320x240`。省略 `size` 使用 160×120。返回分块 HTTP 流，沿用 `X-Camera-Stream: latest-v1` 和 12 字节长度、CRC32、序号记录头。响应另声明 `X-Camera-Format: rgb565`、宽高、`X-Camera-Byte-Order: big` 和 `X-Camera-Stride`。每帧分别为 38,400 或 153,600 字节。固件在可用时从同一 QVGA 视野缩采 160×120。旧 JPEG 长连接和 RGB565 单帧入口继续可用。
+
+两种长连接共用一个采集任务和两个观看槽位。已有观看者时，同格式同尺寸可以共享最新帧，请求其他格式或尺寸会返回 503 和 `CAMERA_STREAM_FORMAT_BUSY`。槽位已满时为 `CAMERA_STREAM_BUSY`。最后一个 RGB565 观看者离开后，连续采集停止。相机不支持 320×240 时返回 `CAMERA_QVGA_UNAVAILABLE`，网页选择 160×120 后重试。SDK 遇到旧固件缺少 RGB565 流路由时改用同档单帧请求。
+
 ## ESP32 屏幕接收
+
+屏幕板声明 `camera_display_live=true` 时，USB 控制会话可发送 `camera.display.live {host}`。使用保存的 TFT 映射和既有 JPEG 收流，底部 40 像素用作文字区。 `camera.display.overlay {lines:[first,second]}` 替换该区文字，每行 0～96 UTF-8 字节。响应 `state="queued"`。1.5 秒未更新时清除文字，视频停供 1.5 秒时清除旧画面。状态用 `camera.display.status` 读取，增加 `live` 和 `overlay_drawn`。输出停止、租约过期或会话结束释放临时画面。控制会话期间的模式与标签只存于 RAM。 [SDK 示例](../examples/portable/63_board_vision.py)
 
 通用固件 dev.15 声明 `camera_display=true` 时支持下面的 USB 请求。接收设置独立保存。空来源关闭模式。启用期间，接收板在无 USB 控制会话、非维护、同网段且屏幕可用时主动向 CAM 的 TCP 80 请求帧。只访问同一 STA 子网内另一块板的单播 IPv4，不跟随重定向。两板可以独立启动。来源地址由各接收板保存。dev.17 的响应头网络读取超时设为 6.5 秒，帧体读取保留独立的网络超时和时间预算。失败后间隔约 1.8 秒重试。
 

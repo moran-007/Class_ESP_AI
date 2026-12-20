@@ -27,25 +27,34 @@ esp_err_t unavailable(httpd_req_t* request, const char* cause) {
 
 bool EspHardware::startDashboardCapture() {
   const std::lock_guard<std::mutex> lock(dashboard_stream_mutex_);
-  if (!dashboard_camera_.load()) return false;
   if (dashboard_capture_requested_.load()) return true;
-  dashboard_capture_requested_.store(true);
+  return startDashboardCaptureLocked({});
+}
+
+bool EspHardware::startDashboardCaptureLocked(CameraStreamMode mode) {
+  if (!dashboard_camera_.load()) return false;
+  if (dashboard_capture_requested_.load() && dashboard_stream_mode_ == mode) return true;
   if (!dashboard_capture_task_ &&
-      xTaskCreate(dashboardCaptureTask, "cam_capture", 6144, this, 2, &dashboard_capture_task_) != pdPASS) {
-    dashboard_capture_requested_.store(false);
+      xTaskCreate(dashboardCaptureTask, "cam_capture", 6144, this, 2, &dashboard_capture_task_) != pdPASS)
     return false;
-  }
+  resetDashboardStreamLocked();
+  dashboard_stream_mode_ = mode;
+  dashboard_capture_requested_.store(true);
   xTaskNotifyGive(dashboard_capture_task_);
   return true;
+}
+
+void EspHardware::resetDashboardStreamLocked() {
+  dashboard_latest_size_ = 0;
+  dashboard_stream_error_ = nullptr;
+  ++dashboard_stream_epoch_;
 }
 
 void EspHardware::cancelDashboardCapture() {
   const std::lock_guard<std::mutex> lock(dashboard_stream_mutex_);
   dashboard_capture_requested_.store(false);
   dashboard_rgb_until_ms_.store(0);
-  dashboard_latest_size_ = 0;
-  dashboard_stream_error_ = nullptr;
-  ++dashboard_stream_epoch_;
+  resetDashboardStreamLocked();
   for (const auto& viewer : dashboard_viewers_)
     if (viewer.fd >= 0 && !viewer.closing) shutdown(viewer.fd, SHUT_RDWR);
   if (dashboard_capture_task_) xTaskNotifyGive(dashboard_capture_task_);
@@ -73,15 +82,17 @@ void EspHardware::dashboardCaptureLoop() {
     uint32_t epoch;
     bool active;
     bool unsupported;
+    CameraStreamMode mode;
     {
       const std::lock_guard<std::mutex> lock(dashboard_stream_mutex_);
       active = dashboard_capture_requested_.load() && dashboard_camera_.load();
       epoch = dashboard_stream_epoch_;
+      mode = dashboard_stream_mode_;
       unsupported = dashboard_stream_error_ &&
           (!std::strcmp(dashboard_stream_error_, "CAMERA_FORMAT_UNSUPPORTED") ||
            !std::strcmp(dashboard_stream_error_, kCameraSensorMismatch));
       if (!active) {
-        heap_caps_free(std::exchange(dashboard_latest_jpeg_, nullptr));
+        heap_caps_free(std::exchange(dashboard_latest_frame_, nullptr));
         dashboard_latest_size_ = 0;
       }
     }
@@ -90,8 +101,9 @@ void EspHardware::dashboardCaptureLoop() {
       continue;
     }
 
+    const bool jpeg = mode.format == CameraFormat::Jpeg;
     const auto rgb_until = dashboard_rgb_until_ms_.load();
-    if (dashboard_direct_capture_.load() || (rgb_until && static_cast<int32_t>(rgb_until - millis()) > 0)) {
+    if (dashboard_direct_capture_.load() || (jpeg && rgb_until && static_cast<int32_t>(rgb_until - millis()) > 0)) {
       ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
       continue;
     }
@@ -100,12 +112,15 @@ void EspHardware::dashboardCaptureLoop() {
     {
       const std::unique_lock<std::mutex> camera(camera_mutex_, std::try_to_lock);
       if (camera.owns_lock() && !dashboard_direct_capture_.load() && dashboard_camera_.load()) {
-        error = ensureDashboardJpegCamera();
+        error = jpeg ? ensureDashboardJpegCamera() : ensureDashboardCamera();
         CameraFrame frame;
         if (!error && dashboard_camera_.load()) {
           error = takeCameraFrame(frame);
-          if (!error && (frame.width != kCameraQvgaWidth || frame.height != kCameraQvgaHeight))
-            error = "CAMERA_QVGA_UNAVAILABLE";
+          if (!error && !mode.qvga && frame.width == kCameraQvgaWidth &&
+              !reduceCameraPreview(frame, camera_buffer_->buf))
+            error = "CAMERA_FRAME_INVALID";
+          if (!error && (frame.width != mode.width() || frame.height != mode.height()))
+            error = mode.qvga ? "CAMERA_QVGA_UNAVAILABLE" : "CAMERA_FRAME_INVALID";
           if (error && !releaseCameraInternal()) error = "CAMERA_RELEASE_FAILED";
         } else if (!error) {
           error = "CAMERA_STREAM_UNAVAILABLE";
@@ -113,13 +128,13 @@ void EspHardware::dashboardCaptureLoop() {
         {
           const std::lock_guard<std::mutex> lock(dashboard_stream_mutex_);
           if (dashboard_stream_epoch_ == epoch && dashboard_camera_.load()) {
-            if (!error && !dashboard_latest_jpeg_)
-              dashboard_latest_jpeg_ = static_cast<uint8_t*>(
+            if (!error && !dashboard_latest_frame_)
+              dashboard_latest_frame_ = static_cast<uint8_t*>(
                   heap_caps_malloc(kMaxCameraBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-            if (!error && !dashboard_latest_jpeg_) error = "CAMERA_STREAM_MEMORY";
+            if (!error && !dashboard_latest_frame_) error = "CAMERA_STREAM_MEMORY";
             dashboard_stream_error_ = error;
             if (!error) {
-              std::memcpy(dashboard_latest_jpeg_, frame.bytes, frame.size);
+              std::memcpy(dashboard_latest_frame_, frame.bytes, frame.size);
               dashboard_latest_size_ = frame.size;
               dashboard_latest_crc_ = esp_rom_crc32_le(0, frame.bytes, frame.size);
               dashboard_latest_us_ = esp_timer_get_time();
@@ -135,18 +150,22 @@ void EspHardware::dashboardCaptureLoop() {
   }
 }
 
-esp_err_t EspHardware::openDashboardViewer(httpd_req_t* request, bool live) {
-  if (!startDashboardCapture()) return unavailable(request, "CAMERA_STREAM_UNAVAILABLE");
+esp_err_t EspHardware::openDashboardViewer(httpd_req_t* request, bool live, CameraStreamMode mode) {
   const char* error = [&]() -> const char* {
     const std::lock_guard<std::mutex> lock(dashboard_stream_mutex_);
     if (!dashboard_camera_.load()) return "CAMERA_STREAM_UNAVAILABLE";
     const auto slot = std::find_if(dashboard_viewers_.begin(), dashboard_viewers_.end(),
                                    [](const DashboardViewer& viewer) { return viewer.fd < 0; });
     if (slot == dashboard_viewers_.end()) return "CAMERA_STREAM_BUSY";
+    if (!(dashboard_stream_mode_ == mode) &&
+        std::any_of(dashboard_viewers_.begin(), dashboard_viewers_.end(),
+                    [](const DashboardViewer& viewer) { return viewer.fd >= 0 && !viewer.closing; }))
+      return "CAMERA_STREAM_FORMAT_BUSY";
     slot->board = this;
     if (!slot->task &&
-        xTaskCreate(dashboardViewerTask, "cam_jpeg_tx", 5120, &*slot, 2, &slot->task) != pdPASS)
+        xTaskCreate(dashboardViewerTask, "cam_stream_tx", 5120, &*slot, 2, &slot->task) != pdPASS)
       return "CAMERA_STREAM_MEMORY";
+    if (!startDashboardCaptureLocked(mode)) return "CAMERA_STREAM_UNAVAILABLE";
     if (httpd_req_async_handler_begin(request, &slot->request) != ESP_OK) return "CAMERA_STREAM_MEMORY";
     slot->fd = httpd_req_to_sockfd(request);
     slot->epoch = dashboard_stream_epoch_;
@@ -166,16 +185,18 @@ void EspHardware::dashboardViewerTask(void* context) {
     int fd;
     uint32_t epoch;
     bool live;
+    CameraStreamMode mode;
     {
       const std::lock_guard<std::mutex> lock(board.dashboard_stream_mutex_);
       request = slot.request;
       fd = slot.fd;
       epoch = slot.epoch;
       live = slot.live;
+      mode = board.dashboard_stream_mode_;
     }
     const timeval timeout{1, 0};
     const bool configured = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) == 0;
-    const auto result = configured ? board.sendDashboardViewer(request, epoch, live) : ESP_FAIL;
+    const auto result = configured ? board.sendDashboardViewer(request, epoch, live, mode) : ESP_FAIL;
     {
       const std::lock_guard<std::mutex> lock(board.dashboard_stream_mutex_);
       slot.closing = true;
@@ -193,11 +214,18 @@ void EspHardware::dashboardViewerTask(void* context) {
       slot.request = nullptr;
       slot.fd = -1;
       slot.closing = false;
+      if (board.dashboard_stream_mode_.format == CameraFormat::Rgb565 &&
+          std::none_of(board.dashboard_viewers_.begin(), board.dashboard_viewers_.end(),
+                       [](const DashboardViewer& viewer) { return viewer.fd >= 0; })) {
+        board.dashboard_capture_requested_.store(false);
+        board.resetDashboardStreamLocked();
+        xTaskNotifyGive(board.dashboard_capture_task_);
+      }
     }
   }
 }
 
-esp_err_t EspHardware::sendDashboardViewer(httpd_req_t* request, uint32_t epoch, bool live) {
+esp_err_t EspHardware::sendDashboardViewer(httpd_req_t* request, uint32_t epoch, bool live, CameraStreamMode mode) {
   std::unique_ptr<uint8_t, decltype(&heap_caps_free)> payload(
       static_cast<uint8_t*>(heap_caps_malloc(kMaxCameraBytes + kCameraStreamRecordBytes,
                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)),
@@ -221,7 +249,7 @@ esp_err_t EspHardware::sendDashboardViewer(httpd_req_t* request, uint32_t epoch,
         sequence = dashboard_latest_seq_;
         size = dashboard_latest_size_;
         crc = dashboard_latest_crc_;
-        std::memcpy(payload.get() + header_size, dashboard_latest_jpeg_, size);
+        std::memcpy(payload.get() + header_size, dashboard_latest_frame_, size);
       }
     }
     if (!size) {
@@ -236,9 +264,14 @@ esp_err_t EspHardware::sendDashboardViewer(httpd_req_t* request, uint32_t epoch,
       httpd_resp_set_hdr(request, "Cache-Control", "no-store");
       httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
       httpd_resp_set_hdr(request, "Cross-Origin-Resource-Policy", "same-origin");
-      httpd_resp_set_hdr(request, "X-Camera-Format", "jpeg");
-      httpd_resp_set_hdr(request, "X-Camera-Width", "320");
-      httpd_resp_set_hdr(request, "X-Camera-Height", "240");
+      const bool jpeg = mode.format == CameraFormat::Jpeg;
+      httpd_resp_set_hdr(request, "X-Camera-Format", jpeg ? "jpeg" : "rgb565");
+      httpd_resp_set_hdr(request, "X-Camera-Width", mode.qvga ? "320" : "160");
+      httpd_resp_set_hdr(request, "X-Camera-Height", mode.qvga ? "240" : "120");
+      if (!jpeg) {
+        httpd_resp_set_hdr(request, "X-Camera-Stride", mode.qvga ? "640" : "320");
+        httpd_resp_set_hdr(request, "X-Camera-Byte-Order", "big");
+      }
       if (live) {
         httpd_resp_set_hdr(request, "X-Camera-Stream", kCameraStreamVersion);
         httpd_resp_set_hdr(request, "Connection", "close");

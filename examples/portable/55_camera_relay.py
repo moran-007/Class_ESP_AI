@@ -1,4 +1,4 @@
-"""Decode an ESP32 camera on this computer and share the latest frame on localhost."""
+"""Share the latest ESP32 camera frame in a browser on localhost."""
 
 import argparse
 from collections import deque
@@ -12,9 +12,11 @@ from statistics import median
 import struct
 from threading import Condition, Event, Thread
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from zlib import compress, crc32
 
+
+FPS_LIMITS = {"max": 0, **{str(rate): rate for rate in (5, 10, 15, 20, 25, 30)}}
 
 PAGE = """<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8">
@@ -23,29 +25,45 @@ PAGE = """<!doctype html>
 <style>
 body{background:#10161d;color:#eaf1f7;font:16px system-ui,sans-serif;margin:0}
 main{max-width:760px;margin:5vh auto;padding:0 18px}
-h1{font-size:1.6rem}footer{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:12px}
+h1{font-size:1.6rem}footer{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:12px}
+.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 figure{margin:0;background:#080c10;border:1px solid #2b3946;border-radius:10px;overflow:hidden;aspect-ratio:4/3}
 img{display:block;width:100%;height:100%;object-fit:contain}img[hidden]{display:none}
-button{background:#253c50;color:inherit;border:1px solid #71869b;border-radius:6px;padding:8px 16px;font:inherit}
+button,select{background:#253c50;color:inherit;border:1px solid #71869b;border-radius:6px;padding:8px 12px;font:inherit}
 </style>
 <main>
 <h1>本地相机预览</h1>
 <figure><img alt="ESP32 实时相机画面" hidden></figure>
-<footer><span role="status">正在连接相机</span><button type="button">暂停</button></footer>
+<footer><span role="status">正在连接相机</span><div class="controls">
+<label for="fps">预览帧率</label>
+<select id="fps"><!--fps-options--></select>
+<button type="button">暂停</button>
+</div></footer>
 </main>
 <script>
 const picture=document.querySelector('img'), caption=document.querySelector('[role=status]'), toggle=document.querySelector('button');
+const rate=document.querySelector('#fps');
+const fpsPreference='camera-preview-fps';
+try {
+  const preferred=localStorage.getItem(fpsPreference);
+  if (Array.from(rate.options).some(option=>option.value===preferred)) rate.value=preferred;
+} catch(error) {}
 let running=true, state=null, retry;
 function report() {
   if (!running) caption.textContent='已暂停';
   else if (!state || !state.width || state.error) caption.textContent=state?.error||'正在连接相机';
-  else caption.textContent=state.width+'×'+state.height+' · '+state.fps.toFixed(1)+' 帧/秒 · '+state.source;
+  else caption.textContent=state.width+'×'+state.height+' '+state.frame_format+
+    ' · 来帧 '+state.fps.toFixed(1)+' 帧/秒';
 }
 toggle.onclick=()=>{
   running=!running;
   toggle.textContent=running?'暂停':'继续';
   updateImage();
   report();
+};
+rate.onchange=()=>{
+  try { localStorage.setItem(fpsPreference,rate.value); } catch(error) {}
+  if (running) updateImage();
 };
 async function updateStatus() {
   const previous=state;
@@ -60,7 +78,7 @@ async function updateStatus() {
 function updateImage() {
   clearTimeout(retry);
   if (document.hidden) picture.removeAttribute('src');
-  else picture.src=running?'/stream':'/frame.png';
+  else picture.src=running?'/stream?fps='+rate.value:'/frame';
 }
 picture.onload=()=>{picture.hidden=false;};
 picture.onerror=()=>{
@@ -69,7 +87,11 @@ picture.onerror=()=>{
 document.addEventListener('visibilitychange',updateImage);
 updateStatus();
 updateImage();
-</script></html>""".encode("utf-8")
+</script></html>""".replace("<!--fps-options-->", "".join(
+    f'<option value="{value}">{limit} 帧/秒</option>' if limit
+    else '<option value="max">最高（跟随来帧）</option>'
+    for value, limit in FPS_LIMITS.items()
+)).encode("utf-8")
 
 
 def rgb565_to_rgb(raw, green_gain):
@@ -156,6 +178,22 @@ def usb_frames(port, gain, stop):
             }
 
 
+def wifi_jpeg_frames(camera, stop):
+    with camera:
+        while not stop.is_set():
+            jpeg = camera.read_jpeg(timeout=0.25)
+            if jpeg is not None:
+                yield 320, 240, jpeg, {}
+
+
+def wifi_rgb565_stream(camera, stop):
+    with camera:
+        while not stop.is_set():
+            frame = camera.read(timeout=0.25)
+            if frame is not None:
+                yield frame.width, frame.height, frame.pixels, {}
+
+
 def cached_frames(port, stop):
     tag = ""
     with closing(HTTPConnection("127.0.0.1", port, timeout=4)) as upstream:
@@ -182,8 +220,9 @@ def cached_frames(port, stop):
 
 
 class Preview:
-    def __init__(self, source):
+    def __init__(self, source, mime="image/png"):
         self.source = source
+        self.mime = mime
         self.changed = Condition()
         self.arrivals = deque(maxlen=60)
         self.timings = deque(maxlen=30)
@@ -194,9 +233,9 @@ class Preview:
     def publish(self, width, height, rgb, timings):
         started = monotonic()
         data = encode_png(width, height, rgb)
-        self.publish_png(width, height, data, {**timings, "png_encode": (monotonic() - started) * 1000})
+        self.publish_encoded(width, height, data, {**timings, "png_encode": (monotonic() - started) * 1000})
 
-    def publish_png(self, width, height, data, timings):
+    def publish_encoded(self, width, height, data, timings):
         with self.changed:
             self.width, self.height, self.frame = width, height, data
             self.sequence += 1
@@ -210,6 +249,7 @@ class Preview:
             self.error = str(error)
             self.arrivals.clear()
             self.timings.clear()
+            self.changed.notify_all()
 
     def status(self):
         with self.changed:
@@ -218,8 +258,10 @@ class Preview:
             rate = (len(recent) - 1) / (recent[-1] - recent[0]) if len(recent) > 1 and recent[-1] > recent[0] else 0.0
             timings = {key: round(median(sample[key] for sample in self.timings), 2)
                        for key in self.timings[-1]} if self.timings else {}
+            is_png = self.mime == "image/png"
             return {"source": self.source, "width": self.width, "height": self.height,
-                    "fps": round(rate, 2), "sequence": self.sequence, "png_bytes": len(self.frame),
+                    "fps": round(rate, 2), "sequence": self.sequence, "frame_bytes": len(self.frame),
+                    "frame_format": "PNG" if is_png else "JPEG", "png_bytes": len(self.frame) if is_png else 0,
                     "timing_samples": len(self.timings), "median_ms": timings, "error": self.error}
 
 
@@ -256,8 +298,10 @@ class PreviewHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def stream(self, preview):
+    def stream(self, preview, fps_limit):
         self.connection.settimeout(4)
+        interval = 1 / fps_limit if fps_limit else 0
+        next_frame = 0
         try:
             self.send_headers(200, "multipart/x-mixed-replace; boundary=camera-frame")
             sequence = 0
@@ -265,19 +309,27 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 with preview.changed:
                     ready = preview.changed.wait_for(
                         lambda: preview.sequence > sequence and not preview.error, timeout=8)
+                    if not ready:
+                        break
+                    remaining = next_frame - monotonic()
+                    if remaining > 0 and preview.changed.wait_for(lambda: bool(preview.error), timeout=remaining):
+                        continue
                     data, sequence = preview.frame, preview.sequence
-                if not ready:
-                    self.wfile.write(b"--camera-frame--\r\n")
-                    return
-                part = ("--camera-frame\r\nContent-Type: image/png\r\n"
+                now = monotonic()
+                next_frame += interval
+                if next_frame <= now:
+                    next_frame = now + interval
+                part = (f"--camera-frame\r\nContent-Type: {preview.mime}\r\n"
                         f"Content-Length: {len(data)}\r\nX-Frame-Sequence: {sequence}\r\n\r\n").encode("ascii")
                 self.wfile.write(part + data + b"\r\n")
+            self.wfile.write(b"--camera-frame--\r\n")
         except OSError:
             pass
 
     def do_GET(self):
         port = self.server.server_port
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return self.respond(403, "text/plain", b"Forbidden")
         if path != "/" and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
@@ -289,16 +341,19 @@ class PreviewHandler(BaseHTTPRequestHandler):
             data = json.dumps(preview.status(), ensure_ascii=False).encode("utf-8")
             return self.respond(200, "application/json; charset=utf-8", data)
         if path == "/stream":
-            return self.stream(preview)
-        if path == "/frame.png":
+            rates = parse_qs(url.query, keep_blank_values=True).get("fps", ["max"])
+            if len(rates) != 1 or rates[0] not in FPS_LIMITS:
+                return self.respond(400, "text/plain", b"Unsupported preview FPS")
+            return self.stream(preview, FPS_LIMITS[rates[0]])
+        if path == "/frame" or (path == "/frame.png" and preview.mime == "image/png"):
             with preview.changed:
                 data, sequence, error = preview.frame, preview.sequence, preview.error
             if error or not data:
                 return self.respond(503, "text/plain", b"No frame")
             tag = f'"{sequence}"'
             if self.headers.get("If-None-Match") == tag:
-                return self.respond(304, "image/png", tag=tag)
-            return self.respond(200, "image/png", data, tag=tag)
+                return self.respond(304, preview.mime, tag=tag)
+            return self.respond(200, preview.mime, data, tag=tag)
         self.respond(404, "text/plain", b"Not found")
 
     def log_message(self, *_):
@@ -308,45 +363,69 @@ class PreviewHandler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--camera-ip", type=IPv4Address, help="CAM 板已配网的 IPv4。只用 Python 标准库")
+    source.add_argument("--camera-ip", type=IPv4Address, help="CAM 板已配网的 IPv4")
     source.add_argument("--usb", metavar="COM", help="串口，例如 COM11。需要当前项目 ai_robot SDK")
     source.add_argument("--upstream-port", type=int, help="复用已经启动的本地预览端口，避免第二次访问相机")
     parser.add_argument("--port", type=int, default=8765, help="本机 HTTP 端口，默认 8765")
-    parser.add_argument("--green-gain", type=float, default=0.94, help="绿色通道增益，默认 0.94")
-    parser.add_argument("--size", choices=("160x120", "320x240"), default="160x120",
-                        help="Wi-Fi 取帧尺寸，默认 160x120")
+    parser.add_argument("--format", choices=("rgb565", "rgb565-stream", "jpeg"), default="rgb565",
+                        help="Wi-Fi 预览源。两个长连接选项需要当前分布式 ai_robot SDK")
+    parser.add_argument("--green-gain", type=float, help="RGB565 绿色通道增益，默认 0.94")
+    parser.add_argument("--size", choices=("160x120", "320x240"),
+                        help="Wi-Fi 取帧尺寸，RGB565 默认 160x120，JPEG 固定 320x240")
     parser.add_argument("--photo", choices=("320x240", "640x480", "800x600", "1024x768", "1600x1200"),
                         help="拍一张照片并退出，需要 --camera-ip 和 --output")
     parser.add_argument("--output", type=Path, help="新建 PNG 文件路径")
     args = parser.parse_args()
-    if not 1 <= args.port <= 65535 or not 0.25 <= args.green_gain <= 4:
+    gain = 0.94 if args.green_gain is None else args.green_gain
+    if not 1 <= args.port <= 65535 or not 0.25 <= gain <= 4:
         parser.error("端口范围为 1～65535，绿色增益范围为 0.25～4")
     if args.upstream_port is not None and (not 1 <= args.upstream_port <= 65535 or args.upstream_port == args.port):
         parser.error("原预览端口须有效，并且与输出端口不同")
-    if args.size != "160x120" and not args.camera_ip:
+    if args.size == "320x240" and not args.camera_ip:
         parser.error("--size 320x240 需要 --camera-ip")
+    jpeg = args.format == "jpeg"
+    streaming = args.format != "rgb565"
+    if streaming and (not args.camera_ip or args.photo):
+        parser.error("长连接预览需要 --camera-ip，拍照下载仍用原有 --photo")
+    if jpeg and (args.size == "160x120" or args.green_gain is not None):
+        parser.error("JPEG 直通使用 320×240 原始画面，绿色增益适用于 RGB565")
     if args.photo:
         if not args.camera_ip or args.output is None:
             parser.error("--photo 需要 --camera-ip 和 --output")
         if args.output.exists():
             parser.error("输出文件已存在，请换一个名称")
-        save_photo(str(args.camera_ip), args.photo, args.green_gain, args.output)
+        save_photo(str(args.camera_ip), args.photo, gain, args.output)
         return
     if args.output is not None:
         parser.error("--output 需要 --photo")
     stop = Event()
     if args.camera_ip:
         label = f"Wi-Fi {args.camera_ip}"
-        frames = lambda: wifi_frames(str(args.camera_ip), args.green_gain, stop, args.size)
+        if streaming:
+            try:
+                from ai_robot import BoardCameraFeed
+            except ImportError:
+                parser.error("长连接需要安装当前分布式 SDK")
+            if not hasattr(BoardCameraFeed, "read_jpeg"):
+                parser.error("长连接需要安装当前分布式 SDK")
+            if jpeg:
+                frames = lambda: wifi_jpeg_frames(BoardCameraFeed(args.camera_ip, format="jpeg"), stop)
+            else:
+                frames = lambda: wifi_rgb565_stream(BoardCameraFeed(
+                    args.camera_ip, format="rgb565", rgb565_size=args.size or "160x120",
+                    white_balance=(1, gain, 1),
+                ), stop)
+        else:
+            frames = lambda: wifi_frames(str(args.camera_ip), gain, stop, args.size or "160x120")
     elif args.usb:
         label = f"USB {args.usb}"
-        frames = lambda: usb_frames(args.usb, args.green_gain, stop)
+        frames = lambda: usb_frames(args.usb, gain, stop)
     else:
         label = f"本地相机端口 {args.upstream_port}"
         frames = lambda: cached_frames(args.upstream_port, stop)
     with ThreadingHTTPServer(("127.0.0.1", args.port), PreviewHandler) as server:
-        server.preview = Preview(label)
-        publish = server.preview.publish_png if args.upstream_port else server.preview.publish
+        server.preview = Preview(label, "image/jpeg" if jpeg else "image/png")
+        publish = server.preview.publish_encoded if jpeg or args.upstream_port else server.preview.publish
         worker = Thread(target=capture, args=(publish, server.preview.failed, frames, stop), daemon=True)
         worker.start()
         print(f"http://127.0.0.1:{args.port}/", flush=True)

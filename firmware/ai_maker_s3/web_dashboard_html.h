@@ -97,6 +97,7 @@ let draft = null;
 let state = null;
 let cameraView = null;
 let previewMode = null;
+let previewFps = 0;
 let statusView = null;
 let programView = null;
 let saving = false;
@@ -166,7 +167,7 @@ async function request(path, options = {}, decode = response => response.json(),
     });
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) throw Error('令牌无效或设备拒绝写入');
-      if (response.status === 503 && (path === '/stream' || path.startsWith('/frame?'))) {
+      if (response.status === 503 && (path.startsWith('/stream') || path.startsWith('/frame?'))) {
         const cause = await response.text();
         if (cause === 'CAMERA_QVGA_UNAVAILABLE' || cause === 'CAMERA_FORMAT_UNSUPPORTED' ||
             cause === 'CAMERA_SENSOR_MISMATCH' || cause === 'CAMERA_STREAM_BUSY') {
@@ -241,6 +242,16 @@ function makeCamera(panel) {
     mode.append(option);
   }
   mode.value = previewMode ?? (jpegSupported && state?.camera_preview_default === 'jpeg' ? 'jpeg' : '320x240');
+  const fps = element('select');
+  fps.id = 'preview-fps';
+  const fpsLabel = element('label', '预览帧率');
+  fpsLabel.htmlFor = fps.id;
+  for (const rate of [0, 5, 10, 15, 20, 25, 30]) {
+    const option = element('option', rate ? rate + ' 帧/秒' : '最高（跟随来帧）');
+    option.value = String(rate);
+    fps.append(option);
+  }
+  fps.value = String(previewFps);
   const photoFormat = element('select');
   photoFormat.setAttribute('aria-label', '照片格式');
   const jpegPhoto = state?.camera_jpeg_photo_max === '2048x1536';
@@ -271,13 +282,20 @@ function makeCamera(panel) {
   }
   updatePhotoSizes();
   photoFormat.onchange = updatePhotoSizes;
-  const view = {canvas, caption, feedback, download, mode, photoSize, photoFormat,
-    playing: true, count: 0, since: performance.now()};
+  const view = {canvas, caption, feedback, download, mode, fps, photoSize, photoFormat,
+    playing: true, count: 0, since: performance.now(), nextDraw: 0};
+  fps.onchange = () => {
+    previewFps = Number(fps.value);
+    view.nextDraw = 0;
+    view.count = 0;
+    view.since = performance.now();
+  };
   view.toggle = button('暂停', () => {
     view.playing = !view.playing;
     if (!view.playing) view.previewAbort?.abort();
     show(view.toggle, view.playing ? '暂停' : '继续');
     show(caption, view.playing ? '正在接收' : '已暂停');
+    view.nextDraw = 0;
     view.count = 0;
     view.since = performance.now();
   });
@@ -290,11 +308,12 @@ function makeCamera(panel) {
     previewMode = mode.value;
     view.previewAbort?.abort();
     if (view.playing) show(view.caption, '正在切换预览');
+    view.nextDraw = 0;
     view.count = 0;
     view.since = performance.now();
   };
   const controls = element('div', '', 'camera-controls');
-  controls.append(caption, mode, view.toggle, zoom);
+  controls.append(caption, mode, fpsLabel, fps, view.toggle, zoom);
   const photoControls = element('div', '', 'camera-controls');
   photoControls.append(element('span', '拍照下载'), photoSize, photoFormat, view.shoot, download);
   panel.append(canvas, controls, photoControls, feedback);
@@ -349,6 +368,7 @@ function updateStatus() {
     const available = hasCamera && state?.camera_available !== false;
     cameraView.toggle.disabled = !available;
     cameraView.mode.disabled = !available;
+    cameraView.fps.disabled = !available;
     cameraView.shoot.disabled = !available || Boolean(cameraView.shooting);
     if (!available) {
       cameraView.previewAbort?.abort();
@@ -612,25 +632,42 @@ async function downloadJpeg(response, width, height, onProgress) {
   return new Blob([raw], {type: 'image/jpeg'});
 }
 
-async function decodeJpegStream(response, mayDraw, onFrame, refreshTimeout) {
+async function decodeCameraStream(response, view, mode, mayDraw, refreshTimeout) {
   const headers = response.headers;
-  const width = Number(headers.get('X-Camera-Width'));
-  const height = Number(headers.get('X-Camera-Height'));
-  if (headers.get('X-Camera-Stream') !== 'latest-v1' || headers.get('X-Camera-Format') !== 'jpeg' ||
-      headers.get('Content-Type') !== 'application/octet-stream' || width !== 320 || height !== 240)
-    throw Error('JPEG 视频流格式异常');
+  const jpeg = mode === 'jpeg';
+  const [width, height] = jpeg ? [320, 240] : mode.split('x').map(Number);
+  if (headers.get('X-Camera-Stream') !== 'latest-v1' ||
+      headers.get('X-Camera-Format') !== (jpeg ? 'jpeg' : 'rgb565') ||
+      headers.get('Content-Type') !== 'application/octet-stream' ||
+      Number(headers.get('X-Camera-Width')) !== width || Number(headers.get('X-Camera-Height')) !== height ||
+      (!jpeg && (headers.get('X-Camera-Byte-Order') !== 'big' ||
+                 Number(headers.get('X-Camera-Stride')) !== width * 2)))
+    throw Error('视频流格式异常');
 
   const reader = cameraReader(response);
   let latest = null, decoding = null, decodeError = null, ended = false, previousSequence = 0;
+  let drawTimer = null;
   function decodeLatest() {
-    if (decoding || !latest || ended || !mayDraw()) return;
+    if (decoding || drawTimer !== null || !latest || ended || !mayDraw()) return;
+    const remaining = view.nextDraw - performance.now();
+    if (remaining > 0) {
+      drawTimer = setTimeout(() => {
+        drawTimer = null;
+        decodeLatest();
+      }, remaining);
+      return;
+    }
     const raw = latest;
     latest = null;
     decoding = (async () => {
+      if (!jpeg) {
+        drawFrame(view, {width, height, raw});
+        return;
+      }
       const bitmap = await createImageBitmap(new Blob([raw], {type: 'image/jpeg'}));
       try {
         if (bitmap.width !== width || bitmap.height !== height) throw Error('JPEG 尺寸与回执不同');
-        if (mayDraw()) onFrame({width, height, bitmap});
+        if (mayDraw()) drawFrame(view, {width, height, bitmap});
       } finally {
         bitmap.close();
       }
@@ -647,13 +684,14 @@ async function decodeJpegStream(response, mayDraw, onFrame, refreshTimeout) {
   try {
     while (mayDraw() && !ended) {
       const record = await reader.read(12, true);
-      if (!record) throw decodeError ?? Error('JPEG 视频流已断开');
+      if (!record) throw decodeError ?? Error('视频流已断开');
       const fields = new DataView(record.buffer);
       const size = fields.getUint32(0);
       const sequence = fields.getUint32(8);
-      if (size < 4 || size > 160 * 1024) throw Error('JPEG 帧长度异常');
+      if (jpeg ? size < 4 || size > 160 * 1024 : size !== width * height * 2)
+        throw Error('流帧长度异常');
       if (!sequence || (previousSequence && ((sequence - previousSequence) | 0) <= 0))
-        throw Error('JPEG 帧编号异常');
+        throw Error('流帧编号异常');
       previousSequence = sequence;
       const raw = await reader.read(size);
       if (frameCrc(raw) !== fields.getUint32(4)) throw Error('帧校验失败');
@@ -665,6 +703,7 @@ async function decodeJpegStream(response, mayDraw, onFrame, refreshTimeout) {
   } finally {
     ended = true;
     latest = null;
+    if (drawTimer !== null) clearTimeout(drawTimer);
     await reader.close();
     if (decoding) await decoding;
   }
@@ -700,6 +739,13 @@ function drawFrame(view, frame) {
   canvas.hidden = false;
   view.count++;
   const now = performance.now();
+  if (previewFps) {
+    const interval = 1000 / previewFps;
+    const scheduled = view.nextDraw + interval;
+    view.nextDraw = view.nextDraw && scheduled > now ? scheduled : now + interval;
+  } else {
+    view.nextDraw = 0;
+  }
   const elapsed = now - view.since;
   if (elapsed >= 1000) {
     const format = frame.bitmap ? 'JPEG' : 'RGB565';
@@ -765,23 +811,18 @@ async function preview() {
   const jpeg = selected === 'jpeg';
   const controller = new AbortController();
   view.previewAbort = controller;
-  view.streaming = jpeg;
+  view.streaming = true;
   const options = {signal: controller.signal};
   let delay = 10;
   const mayDraw = () => !controller.signal.aborted && view === cameraView && state?.camera && state.camera_available !== false &&
     view.playing && !view.shooting && !document.hidden && selected === view.mode.value;
   try {
     if (view.canvas.hidden) show(view.caption, '正在接收');
-    if (jpeg) {
-      view.pending = request('/stream', options,
-        (response, refreshTimeout) => decodeJpegStream(response, mayDraw, frame => drawFrame(view, frame), refreshTimeout),
-        8500, true);
-      await view.pending;
-    } else {
-      view.pending = request('/frame?size=' + selected, options, decodeFrame, 40000);
-      const frame = await view.pending;
-      if (mayDraw()) drawFrame(view, frame);
-    }
+    const path = jpeg ? '/stream' : '/stream?format=rgb565&size=' + selected;
+    view.pending = request(path, options,
+      (response, refreshTimeout) => decodeCameraStream(response, view, selected, mayDraw, refreshTimeout),
+      8500, true);
+    await view.pending;
   } catch (error) {
     if (!controller.signal.aborted && mayDraw()) {
       if (jpeg && error.code === 'CAMERA_FORMAT_UNSUPPORTED') {
@@ -794,6 +835,8 @@ async function preview() {
         show(view.caption, '相机型号与板端预设不符');
       } else if (error.code === 'CAMERA_STREAM_BUSY') {
         show(view.caption, '两个观看连接都在使用中，正在重试');
+      } else if (error.code === 'CAMERA_STREAM_FORMAT_BUSY') {
+        show(view.caption, '其他连接正在使用不同的预览格式或尺寸，正在重试');
       } else {
         show(view.caption, '暂未收到画面，正在重试');
       }

@@ -142,7 +142,7 @@ void DeviceCore::begin() {
   const std::string state = hardware_.loadState();
   if (state.empty()) {
     loadProgram(); loadWirelessIndicator();
-    if (kUnifiedBoard) { loadCameraConfig(); loadCameraDisplay(); }
+    if (kUnifiedBoard) { loadCameraConfig(); loadCameraDisplay(); loadVoiceAssistant(); }
     return;
   }
   JsonDocument doc; std::array<ServoSpec, kMaxServos> next{}; DisplaySpec next_display;
@@ -162,20 +162,27 @@ void DeviceCore::begin() {
   }
   loadProgram();
   loadWirelessIndicator();
-  if (kUnifiedBoard) { loadCameraConfig(); loadCameraDisplay(); }
+  if (kUnifiedBoard) { loadCameraConfig(); loadCameraDisplay(); loadVoiceAssistant(); }
   if (!maintenance_ && !program_boot_pending_) resumeDefaultPage();
   // Restoring a mapping never attaches LEDC or moves a servo.
 }
 bool DeviceCore::stopOutputs() {
-  if (kUnifiedBoard) hardware_.enableDashboardCamera(false);
-  const bool was_camera_display = camera_display_active_;
-  if (was_camera_display) {
+  if (kUnifiedBoard) {
+    stopVoiceAssistant();
+    hardware_.enableDashboardCamera(false);
+  }
+  const bool had_camera_display = camera_display_active_ || !live_display_host_.empty();
+  if (camera_display_active_) {
     hardware_.stopCameraDisplay();
     camera_display_active_ = false;
     camera_display_attempt_ms_ = camera_display_drawn_ = 0;
     camera_display_draw_total_ms_ = 0;
     camera_display_last_ = {};
   }
+  live_display_host_.clear();
+  live_display_lines_ = {};
+  live_display_overlay_valid_ = live_display_overlay_dirty_ = false;
+  live_display_overlay_drawn_ = live_display_frame_at_ = 0;
   program_running_ = program_boot_pending_ = program_waiting_ = false;
   cancelProgramTest();
   program_interactive_ = false;
@@ -191,7 +198,7 @@ bool DeviceCore::stopOutputs() {
     if (display_stopped) display_active_ = false;
   }
   if (display_stopped) {
-    if (was_camera_display) { display_ = DisplaySpec{}; display_brightness_ = 100; }
+    if (had_camera_display) { display_ = DisplaySpec{}; display_brightness_ = 100; }
     display_rotation_override_ = -1;
     standalone_active_ = false; shown_page_.clear(); page_text_overrides_.clear();
   }
@@ -232,6 +239,7 @@ void DeviceCore::tick(uint32_t now_ms) {
   if (kOnboardCamera) tickCameraWeb(now_ms);
   if (kUnifiedBoard) { tickCameraDisplay(now_ms); tickDashboard(now_ms); }
   if (hardware_.clockAvailable()) tickClock(now_ms);
+  if (kUnifiedBoard) tickVoiceAssistant(now_ms);
   applyWirelessIndicator();
 }
 ServoSpec* DeviceCore::findServo(const std::string& name) {
@@ -498,6 +506,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     if (kUnifiedBoard) {
     caps["standalone_hardware_tests"] = true;
       caps["camera_display"] = true;
+      caps["camera_display_live"] = true;
+      caps["standalone_voice"] = true;
       caps["camera_display_mirror"] = true;
       caps["camera_display_spi_clock"] = true;
       caps["display_spi_15mhz"] = true;
@@ -633,6 +643,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "camera.config.get") return dispatchCameraConfig(op, args, response);
   if (op == "camera.sensor.get") return dispatchCameraSensor(op, args, response);
   if (op == "camera.display.status") return dispatchCameraDisplay(op, args, response);
+  if (op == "voice.assistant.status") return dispatchVoiceAssistant(op, args, response);
   if (op == "web.status" || op == "web.dashboard.get") return dispatchDashboard(op, args, response);
   if (op == "pages.info") return writePagesInfo(data);
   if (op == "audio.info") return writeAudioInfo(data);
@@ -664,7 +675,10 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op == "camera.web.set") return dispatchCamera(op, args, response);
   if (op == "camera.config.set") return dispatchCameraConfig(op, args, response);
   if (op == "camera.sensor.set") return dispatchCameraSensor(op, args, response);
+  if ((op == "camera.display.live" || op == "camera.display.overlay") && !internal_program_action_)
+    return dispatchLiveDisplay(op, args, response, now_ms);
   if (op == "camera.display.set" && !internal_program_action_) return dispatchCameraDisplay(op, args, response);
+  if (op == "voice.assistant.configure" && !internal_program_action_) return dispatchVoiceAssistant(op, args, response);
   if (op == "web.configure" || op == "web.dashboard.set") return dispatchDashboard(op, args, response);
   if (op == "clock.configure" || op == "clock.sync") return dispatchClock(op, args, response);
   if (op == "wifi.connect" || op == "wifi.clear") return dispatchWifi(op, args, response, now_ms);
@@ -726,6 +740,9 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
       return fail(response, "STORAGE_ERROR", "Maintenance flag could not be cleared");
     maintenance_ = false; applyWirelessIndicator(); data["maintenance"] = false; return;
   }
+  if (!live_display_host_.empty() && (op.compare(0, 8, "program.") == 0 ||
+      op.compare(0, 6, "pages.") == 0 || op.compare(0, 8, "display.") == 0))
+    return fail(response, "RESOURCE_CONFLICT", "The live camera display owns the screen; call outputs.stop first");
   if (op.compare(0, 8, "program.") == 0) return dispatchProgram(op, args, response, now_ms);
   if (program_context_active_ && !internal_program_action_) {
     const bool shared_audio = program_running_ && program_interactive_ && !maintenance_ && !storage_fault_ &&

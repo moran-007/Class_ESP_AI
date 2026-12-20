@@ -305,6 +305,31 @@ class Vision:
             prepared.close()
             raise
 
+    def _gesture_for_image(self, model, image, metadata, minimum):
+        captured_at = metadata['captured_at']
+        if not _fresh(captured_at):
+            return _decision(reason='stale_frame')
+        stamp = max(int(captured_at*1000), self._timestamp_ms+1)
+        self._timestamp_ms = stamp
+        decision = _gesture_decision(model.recognize_for_video(self._mp_image(image), stamp), minimum)
+        if not _fresh(captured_at):
+            decision.update(label=None, name=None, accepted=False, reason='stale_frame', points=None)
+        return decision
+
+    def gesture_frame(self, frame, *, min_score=.65):
+        """Recognize one SDK Frame without opening a camera or smoothing labels."""
+        _threshold(min_score)
+        if not isinstance(frame, Frame):
+            raise ValueError('gesture_frame 须传入 SDK Frame')
+        model = self._gesture_model()
+        image, metadata = self._input_image(frame)
+        try:
+            decision = self._gesture_for_image(model, image, metadata, min_score)
+            return self._result(decision, image, metadata, 'MediaPipe-GestureRecognizer')
+        except BaseException:
+            image.close()
+            raise
+
     def gesture(self, *, min_score=.65, stable_frames=3):
         """Capture at most nine frames; return only a current, stable single hand."""
         _threshold(min_score)
@@ -315,14 +340,7 @@ class Vision:
         for index in range(9):
             image, metadata = self._camera_image()
             try:
-                if not _fresh(metadata['captured_at']):
-                    decision = _decision(reason='stale_frame')
-                else:
-                    stamp = max(int(metadata['captured_at']*1000), self._timestamp_ms+1)
-                    self._timestamp_ms = stamp
-                    decision = _gesture_decision(model.recognize_for_video(self._mp_image(image), stamp), min_score)
-                    if not _fresh(metadata['captured_at']):
-                        decision.update(label=None, name=None, accepted=False, reason='stale_frame', points=None)
+                decision = self._gesture_for_image(model, image, metadata, min_score)
                 if not decision['accepted']:
                     return self._result(decision, image, metadata, 'MediaPipe-GestureRecognizer')
                 count = count+1 if candidate == decision['label'] else 1

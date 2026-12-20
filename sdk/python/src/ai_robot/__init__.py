@@ -17,7 +17,9 @@ from .voice import VoiceClient, VoiceError, VoiceReply
 from .actions import ActionExecutor, HardwareBindings, PreparedPlan, ExecutionReport
 from .perception import ClassificationResult, Frame, Detection, PerceptionResult, VisionProvider
 from .camera import CameraSettings, CameraShot
+from .camera_feed import BoardCameraFeed
 from .vision import Vision, recognize_image, recognize_gesture
+from .board_vision import BoardVision
 from .vision_models import prepare_vision_models, check_vision_models
 from .learning.trainer import ImageTrainer
 from .classroom import open_lab, open_labs, copy_examples
@@ -29,7 +31,8 @@ __all__ = [
     "VoiceClient", "VoiceError", "VoiceReply",
     "ActionExecutor", "HardwareBindings", "PreparedPlan", "ExecutionReport",
     "ClassificationResult", "Frame", "Detection", "PerceptionResult", "VisionProvider", "CameraSettings", "CameraShot",
+    "BoardCameraFeed", "BoardVision",
     "Vision", "recognize_image", "recognize_gesture", "prepare_vision_models", "check_vision_models",
     "ImageTrainer", "open_lab", "open_labs", "copy_examples",
 ]
-__version__ = "0.18.0+distributed.1.standalone.1"
+__version__ = "0.18.0+distributed.2"

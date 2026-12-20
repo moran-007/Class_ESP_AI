@@ -2,7 +2,7 @@
 
 本手册按用途组织 `ai_robot` 的公开入口、设备对象、数据类型与错误，记录方法签名、返回值、能力条件和可复制示例。配线、安装与完整操作流程见 [开发指南](开发指南.md)。
 
-版本基准为本分支源码 SDK `0.18.0+distributed.1.standalone.1` 和 N16R8 通用固件源码 `0.12.0-dev.20-standalone.1`。文中的旧版本号标注能力引入、兼容接口或当时的测试版本。使用某一板端功能前，以 `robot.get_info()["capabilities"]` 的回报判断可用性。SDK 导入名为 `ai_robot`。 [固件预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20)
+版本基准为本分支源码 SDK `0.18.0+distributed.2` 和 N16R8 通用固件源码 `0.12.0-dev.21`。文中的旧版本号标注能力引入、兼容接口或当时的测试版本。使用某一板端功能前，以 `robot.get_info()["capabilities"]` 的回报判断可用性。SDK 导入名为 `ai_robot`。 [dev.20 预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20)
 
 目录采用「功能类别 → 接口、类或专题」的组织方式。 [Python 标准库参考目录](https://docs.python.org/zh-cn/3/library/index.html)
 
@@ -49,7 +49,8 @@
     - [自选连接灯颜色](#自选连接灯颜色)
 - [视觉识别、训练与 AI 网关](#视觉识别训练与-ai-网关)
   - [AI 实验室、模型与识别函数](#ai-实验室模型与识别函数) — 实验界面、图像、手势和自训模型
-  - [VoiceClient 与 Robot.ai — AI 网关](#voiceclient-与-robotai--ai-网关) — 文字、音频、任务等待与录音
+  - [VoiceClient 与 Robot.ai — AI 网关](#voiceclient-与-robotai--ai-网关) — 电脑端文字、音频、任务等待与录音
+  - [Robot.ai — 脱机语音助手](#robotai--脱机语音助手) — 板端独立问答的配置及状态
 - [公共数据类型与异常](#公共数据类型与异常)
   - [可导入的数据类型](#可导入的数据类型) — 相机、音频、识别和执行结果
   - [异常与处理方式](#异常与处理方式) — 本地校验、设备回执和请求超时
@@ -147,7 +148,7 @@ SDK动作不自动重发，通信失败也不自动重连。设备租约6秒；c
 
 ### 异常及传输扩展
 
-常见异常可直接从 `ai_robot` 导入。`DeviceError` 提供板端错误码、消息和请求编号。`robot.web` 需要 `web_dashboard` 能力，`robot.ai` 使用电脑上的网关客户端。 [异常说明](#异常与处理方式) · [板载网页](#板载网页与相机配置) · [AI 网关](#voiceclient-与-robotai--ai-网关)
+常见异常可直接从 `ai_robot` 导入。`DeviceError` 提供板端错误码、消息和请求编号。`robot.web` 需要 `web_dashboard` 能力，`robot.ai` 提供电脑端问答和板端脱机助手配置。 [异常说明](#异常与处理方式) · [板载网页](#板载网页与相机配置) · [AI 网关](#voiceclient-与-robotai--ai-网关)
 
 ```python
 from ai_robot import Robot, DeviceError, RequestTimeout
@@ -945,6 +946,7 @@ SDK将显式颜色编码为JSON对象 `{red,green,blue}`（三个键必需、0�
 | `Vision(camera=0, model_dir=None, *, image_model=None)` | 建立可复用的识别对象。首次使用时加载模型，需要拍摄时才打开摄像头。传入 `image_model` 可使用课堂训练的 NPZ 模型。 |
 | `recognize_image(image=None, *, camera=0, model_dir=None, min_score=.65, image_model=None)` | 对路径、Pillow 图像或 SDK `Frame` 分类。省略 `image` 时用本机摄像头拍一帧。返回识别结果字典，单次调用结束时释放识别资源。 |
 | `recognize_gesture(*, camera=0, model_dir=None, min_score=.65, stable_frames=3)` | 从本机摄像头识别手势，返回识别结果字典。稳定帧数接受 1～9 的整数，取帧结束时关闭本次使用的相机。 |
+| `Vision.gesture_frame(frame, *, min_score=.65)` | 对外部 SDK `Frame` 进行单帧手势识别，返回同一识别字典。模型的视频时间戳单调递增，单帧结果不累计稳定性，返回图像由调用方关闭。 |
 | `check_vision_models(directory=None)` | 只读检查模型文件及哈希，返回包含 `file`、`path`、`valid` 和 `sha256` 的列表。 |
 | `prepare_vision_models(directory=None)` | 校验内置模型或将模型准备到指定目录，返回同样结构的校验结果。发现已有文件校验不符时抛出 `ValueError` 并保留原文件。 |
 
@@ -958,6 +960,34 @@ for path in copy_examples("AI 示例"):
 ```
 
 上例只把示例复制到当前目录下的「AI 示例」。训练和硬件联动的完整参数可在对应专题查阅。 [图像训练接口](可视化训练与统一SDK.md) · [硬件协同接口](AI实验与硬件协同.md)
+
+### 板载摄像头的电脑推理接口
+
+| 入口 | 参数、返回值与异常 |
+| --- | --- |
+| `BoardCameraFeed(host, *, format="auto", timeout=6.0, white_balance=(1,1,1), rgb565_size="160x120")` | 显式指定 CAM 的单播 IPv4，通过 TCP 80 取流。进入上下文开始取图，每实例一个消费者。长连接遇到无数据时最多等待 3 秒，若指定更短的 `timeout` 则按该值，然后自动重连。RGB565 尺寸可设 `160x120` 或 `320x240`，旧固件回退到相同尺寸的单帧。白平衡依次为 0.25～4 的 RGB 增益。 |
+| `feed.read(*, timeout=.25)` | 返回最新校验通过的 SDK `Frame`，像素为 `rgb24`。在等待时间内未收到新帧时返回 `None`；连接、帧头或 CRC 故障报告 `ConnectionLostError`，后台自动重连。有效负载的解码故障报告 `ProtocolError`。 `Frame.captured_at` 是电脑本地单调时钟估计，`frame_id` 来自相机序号或旧 JPEG 批帧的本机序号。 |
+| `feed.read_jpeg(*, timeout=.25)` | 使用 `format="jpeg"` 时返回已校验的原生 320×240 JPEG 字节，可直接转发给浏览器。和 `read()` 共用同一个最新帧位置，超时返回 `None`。|
+| `BoardVision(*, mode="object", image_model=None, model_dir=None, min_score=.65, stable_frames=3)` | 支持 `object`、`gesture`、`pose`、`color`。 `pose` 需要朝向标签的课堂 NPZ，`object` 可选 NPZ。 `model_dir` 与原 `Vision` 目录语义相同。稳定帧数为 1～9，分值阈值为 0～1。 |
+| `vision.recognize(frame)` | 返回 JSON 兼容的结果字典。 `status` 为 `ok`（至少一个字段已确认）、`waiting`、`no_detection` 或 `stale`。识别项 `object`、`pose`、`color` 在无有效结果时为 `None`。结果还含 `schema_version=1`、`source`、`frame_id`、`reason` 和 `physical_verified=False`。输入过期或重复时不会累计到新结果。 |
+| `vision.unavailable(source, reason="no_recent_frame")` | 用于取流失败或长时间无新帧。清除历史候选并返回 `status="offline"`、`frame_id=None`，三个识别字段均为空。 |
+| `robot.camera.begin_live_display(host)` | 在屏幕板的 USB 控制会话内启用临时 JPEG 投屏，底部预留 40 像素。需要已保存屏幕映射、已连 Wi-Fi、并声明 `camera_display_live`。返回 `state="queued"`、`width`、`height`、`video_height`。 `robot.stop()` 或关闭会话释放。 |
+| `robot.camera.display_overlay(first, second="")` | 更新实时画面底部两行，各支持 0～96 UTF-8 字节且为单行。返回 `state="queued"`。1.5 秒未更新时清掉旧标签。 `display_status()` 的 `live`、`drawn`、`overlay_drawn` 分别报告模式和成功写入计数。 |
+
+```python
+from ai_robot import BoardCameraFeed, BoardVision, ConnectionLostError, ProtocolError
+
+with BoardCameraFeed("192.168.3.132") as camera, BoardVision(mode="color") as vision:
+    try:
+        frame = camera.read(timeout=2)
+    except (ConnectionLostError, ProtocolError) as error:
+        result = vision.unavailable(camera.source, str(error))
+    else:
+        result = vision.recognize(frame) if frame is not None else vision.unavailable(camera.source)
+    print(result)
+```
+
+从同一来源连续调用可得到稳定类别。上面的单帧示例可能返回 `waiting`，可使用 63 号例程等待一个确认结果。上下文退出释放取流和已加载模型。彩图只在电脑内存中处理，序列化结果无图像数据。 [完整启动方式](Python识别函数.md#板载摄像头与电脑识别) · [相机 HTTP 协议](../protocols/camera-v1.md)
 
 <a id="18-ai-语音服务器sdk-090091-扩展任务与录音控制"></a>
 
@@ -997,6 +1027,37 @@ for path in copy_examples("AI 示例"):
 `talk()` 和录音控制使用普通 USB 会话及 `audio.set(...)`、`robot.start()` 已启动的音频硬件。完整按钮播报见 [单文件 AI 测试](../tests/ai/ai_test.py)。可复制到其他电脑的范例：[21_ai_dialogue.py](../examples/portable/21_ai_dialogue.py)、[23_ai_jobs.py](../examples/portable/23_ai_jobs.py)、[24_ai_record_control.py](../examples/portable/24_ai_record_control.py)。协议见 [voice-gateway-v1](../protocols/voice-gateway-v1.md)。
 
 实现状态：任务控制、回调扩展、本地取消、纯麦克风和逐段播放由 SDK 0.9.1 实现，沿用原网关和固件，不要求升级教学固件。自动化检查是否通过以 [验证记录](verification.md) 为准；真实录音、出声和取消时的实物表现仍待本轮接线确认。
+
+### Robot.ai — 脱机语音助手
+
+以下接口用于声明 `standalone_voice=true` 的 N16R8 通用固件。开发板上的助手使用已保存的屏幕配置和 Wi-Fi，USB 用于首次配置与诊断。 [脱机语音助手接线和用法](ESP32脱机语音助手.md)
+
+| 方法 | 用途 |
+| --- | --- |
+| `robot.ai.standalone_status()` | 查询助手的保存状态及当前运行状态。允许 `Robot(read_only=True)` |
+| `robot.ai.configure_standalone(*, enabled, ...)` | USB 控制会话保存完整配置。传 `enabled=False` 清掉保存的助手配置及密钥 |
+
+启用时填写 `url`、`api_key` 并按协议填写其余参数。
+
+| 参数 | 格式和作用 |
+| --- | --- |
+| `protocol="voice_gateway_v1"` | 可选 `voice_gateway_v1`、`openai_compatible`、`custom_json` |
+| `url` | HTTPS 地址，最多 255 个 ASCII 字节，可带端口。网关模式填写源站或 `/voice-api/v1`，兼容模式填写聊天 API 基址，`custom_json` 填完整 POST 路径 |
+| `api_key` | 1～512 个不含空格的可打印 ASCII 字符，用于网关或聊天请求的鉴权。原项目网关填设备 Token |
+| `username=None` | 可选，1～64 个 ASCII 字母、数字或 `._@:-`，供聊天或网关识别用户 |
+| `device_id=None` | 网关可选，3～64 个 ASCII 字母、数字或 `._:-`。已登记设备按服务器要求填写 |
+| `button_pin=2`、`record_seconds=4` | 按钮 GPIO 与 GND 相接。已有板载 BOOT 时可用 `button_pin=0`，启动就绪后短按触发。录音秒数为 1～10 的整数 |
+| `bclk=42`、`ws=41`、`din=21`、`dout=40`、`sd=39` | I²S 时钟、录音数据、播放数据和功放使能。按实际接线填写可用且互异的 GPIO。硬件固定使能时 `sd=-1` |
+| `mic_channel="left"`、`volume=20` | 麦克风 `left` 或 `right`，与模块 L/R 接线一致；功放音量为 0～100 的整数 |
+| `model=None` | `openai_compatible` 的聊天模型必填 |
+| `speech_url=None`、`speech_api_key=None` | 兼容语音 API 基址和密钥成对填写，`custom_json` 必填。兼容聊天模式省略时使用同一基址与密钥 |
+| `stt_model="whisper-1"`、`tts_model="tts-1"`、`tts_voice="alloy"` | 直连语音服务要用的转写模型、合成模型与音色。按实际服务的可用型号设置 |
+| `auth_header="Authorization"` | 自定义聊天鉴权。可用 `Authorization`（Bearer）、`X-API-Key`、`Api-Key`（原始密钥） |
+| `prompt_field="text"`、`reply_path="answer"` | 自定义聊天的输入 JSON 字段与输出文字路径，例如 `question` 和 `data.items.0.reply` |
+
+查询与配置返回 `enabled`、`active`、`state`、`error`、`physical_verified=False`。启用后另含 `url`、`protocol`、`button_pin`、`record_seconds`、`audio`，直连模式附 `direct` 的公开参数。相关回报用于诊断，屏幕和扬声器效果以实物观察为准。可手动关闭 USB 控制会话让助手恢复。
+
+参数非法抛出 `ValueError`，固件缺少新能力或只读会话尝试写入时抛出 `UnsupportedCapability`。固件拒绝配置时通过 `DeviceError.code` 读错误码，例如 `RESOURCE_CONFLICT` 对应屏幕配置、GPIO 资源或已选无线模式，`STORAGE_ERROR` 对应保存故障。运行错误通过状态字段查询。 [状态、网络和兼容示例](ESP32脱机语音助手.md#运行状态与排查) · [USB 操作](../protocols/usb-v1.md#脱机语音助手)
 
 ## 公共数据类型与异常
 

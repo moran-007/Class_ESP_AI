@@ -123,7 +123,7 @@ dev.6已完成两板app-only升级/校验、自选黄/紫、32轮交互、重启
 - [52_board_camera.py](52_board_camera.py) 使用专用 CAM 固件取图，在电脑预览并通过 GPIO48 显示通信状态。
 - [53_camera_web.py](53_camera_web.py) 查询 CAM 板的脱机网页地址，或通过 USB 保存开关。默认查询只读。
 - [54_board_web.py](54_board_web.py) 查询通用 N16R8 板的 IP，配置相机引脚、网页布局和浏览器编辑权限。默认查询只读。
-- [55_camera_relay.py](55_camera_relay.py) 在电脑解码 CAM 的 RGB565 帧，通过本机网页输出连续 PNG 和单张图。Wi-Fi 路径可用 `--photo` 保存指定尺寸的照片，全程使用 Python 标准库。USB 预览使用当前 SDK。
+- [55_camera_relay.py](55_camera_relay.py) 在电脑浏览器选择预览帧率。用 `--format jpeg` 直通原生 JPEG，或用 `--format rgb565-stream` 从支持的 CAM 持续读取 RGB565。两个长连接选项使用当前分布式 SDK。原有 RGB565 转 PNG 和 `--photo` 仍支持标准库模式。 [启动方式](../../docs/CAM视觉节点.md#浏览器帧率与-rgb565-长连接)
 - [56_ov3660_test.py](56_ov3660_test.py) 检查 OV3660 的 PID、JPEG 和 RGB565，支持 USB 或 Wi-Fi 取帧及 PNG 样张。通过例程 54 的 `--sensor ov3660` 可在通用固件上另行保存型号预设。
 
 通用固件 dev.13 可先用 54 查询板载 IP，再打开网页直接从相机组件选择 JPEG 或 RGB565。使用 `56_ov3660_test.py --transport wifi --format jpeg --count 5` 可在 USB 控制会话中测试原生 JPEG 连续回传。 [板载 JPEG 预览](../../docs/CAM视觉节点.md#网页-jpeg-预览)
@@ -131,3 +131,7 @@ dev.6已完成两板app-only升级/校验、自选黄/紫、32轮交互、重启
 - [57_camera_jpeg_photo.py](57_camera_jpeg_photo.py) 从 dev.14 的板载 IP 下载选定分辨率的原生 JPEG，用 Pillow 校验图片的实际像素尺寸。可用 `--camera-ip` 取帧或通过 USB 只读查询地址。 [可选档位](../../docs/CAM视觉节点.md#高帧率预览与分档下载)
 - [58_camera_display.py](58_camera_display.py) 用接收板的 USB 串口保存 CAM 板 IPv4 与 JPEG 或 RGB565，支持只读查询和定时测量刷屏帧数。dev.16 可加 `--mirror-x` 校正左右镜像。可用 `--benchmark` 测本地全屏写入速度，dev.20 在 ST7789 上可加 `--spi-mhz 15` 单测新档。用 `--spi-mhz 15 --watch 20` 保存该档并采样实际投屏，恢复原档可填 12。保存后两板直接通过 Wi-Fi 联动。 [配置与接线](../../docs/N16R8通用固件与板载网页.md#另一块-esp32-直接显示)
 - [59_camera_jpeg_stream.py](59_camera_jpeg_stream.py) 只读测量 dev.19 CAM 的 JPEG 长连接，核对长度、序号和 CRC32，输出首帧时间与持续帧率。可直接填写 CAM IPv4 或由 SDK 通过 USB 查询。
+- [60_standalone_voice.py](60_standalone_voice.py) 默认只读查询通用固件 dev.21 的板端语音助手，使用 `--enable` 保存服务器、协议、密钥与接线。`--disable` 清除助手配置。配置完成后可用独立电源和 Wi-Fi 运行。 [接线与各协议示例](../../docs/ESP32脱机语音助手.md)
+- [61_standalone_voice_test.py](61_standalone_voice_test.py) 是语音助手最短示例。顶部填写板子与网关配置，默认只读。把 `SAVE_CONFIG` 设为 `True` 可通过 USB 保存配置。 [测试步骤](../../docs/ESP32脱机语音助手.md#测试按键屏幕与整轮问答)
+- [63_board_vision.py](63_board_vision.py) 用 CAM 的板载摄像头取图，在电脑识别类别、手势或自训朝向及颜色。 `--once` 返回一个 JSON，`--screen-port COM4` 将结果显示到另一块板已配置的屏幕。 [运行方式与参数](../../docs/Python识别函数.md#板载摄像头与电脑识别)
+- 63 号例程加入 `--live-screen` 时，兼容的屏幕板直接通过 Wi-Fi 拉取 JPEG，USB 只传底部识别文字。 [固件能力要求](../../docs/固件安装与版本兼容.md)

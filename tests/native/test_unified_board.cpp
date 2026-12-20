@@ -19,18 +19,22 @@ class UnifiedHardware : public FakeHardware {
   uint16_t pixel = 0xf800;
   ai_maker::CameraDisplayFrame pending;
   std::array<int, 4> painted{};
+  std::array<int, 4> last_rectangle{};
+  std::vector<std::string> displayed_lines;
+  int camera_stops = 0;
   uint32_t painted_spi_hz = 0, measured_spi_hz = 0, display_time_ms = 0;
   std::string loadCameraDisplay() override { return camera_source; }
   bool saveCameraDisplay(const std::string& value) override {
     camera_source = value; return true;
   }
   bool startCameraDisplay(const std::string& host, ai_maker::CameraFormat format, int w, int h, bool mirror_x) override {
-    assert(host == "192.168.2.99" && format == ai_maker::CameraFormat::Jpeg && w == 320 && h == 240);
+    assert(host == "192.168.2.99" && format == ai_maker::CameraFormat::Jpeg && w == 320 &&
+           (h == 240 || h == 200));
     pulling = true;
     mirrored = mirror_x;
     return true;
   }
-  void stopCameraDisplay() override { pulling = false; }
+  void stopCameraDisplay() override { pulling = false; ++camera_stops; }
   ai_maker::CameraDisplayFrame takeCameraDisplayFrame() override { return std::exchange(pending, {}); }
   uint32_t monotonicMs() const override { return display_time_ms; }
   bool videoDisplay(int x, int y, int w, int h, uint16_t* pixels, uint32_t spi_hz) override {
@@ -39,6 +43,14 @@ class UnifiedHardware : public FakeHardware {
     painted_spi_hz = spi_hz;
     display_time_ms += 103;
     return true;
+  }
+  bool rectDisplay(int x, int y, int w, int h, uint16_t color, bool filled) override {
+    last_rectangle = {x, y, w, h};
+    return FakeHardware::rectDisplay(x, y, w, h, color, filled);
+  }
+  bool textDisplay(int x, int y, const std::string& text, uint16_t color) override {
+    displayed_lines.push_back(text);
+    return FakeHardware::textDisplay(x, y, text, color);
   }
   bool benchmarkDisplaySpi(uint32_t spi_hz, ai_maker::DisplaySpiBenchmark& result) override {
     assert(display_active);
@@ -112,6 +124,18 @@ int main() {
   assert(!ai_maker::cameraPreviewJpegValid(preview_header, sizeof(preview_header)));
   preview_header[22] = 0xdd;
   assert(!ai_maker::cameraPreviewJpegValid(preview_header, sizeof(preview_header)));
+  const auto jpeg_stream = ai_maker::cameraStreamMode("");
+  const auto raw_stream = ai_maker::cameraStreamMode("format=rgb565");
+  const auto high_stream = ai_maker::cameraStreamMode("format=rgb565&size=320x240");
+  assert(jpeg_stream && jpeg_stream->format == ai_maker::CameraFormat::Jpeg &&
+         jpeg_stream->width() == 320 && jpeg_stream->height() == 240);
+  assert(raw_stream && raw_stream->format == ai_maker::CameraFormat::Rgb565 &&
+         raw_stream->width() == 160 && raw_stream->height() == 120 &&
+         ai_maker::cameraStreamMode("format=rgb565&size=160x120") == raw_stream);
+  assert(high_stream && high_stream->width() == 320 && high_stream->height() == 240 &&
+         !(*high_stream == *jpeg_stream) && !(*high_stream == *raw_stream));
+  assert(!ai_maker::cameraStreamMode("format=rgb565&size=640x480") &&
+         !ai_maker::cameraStreamMode("format=rgb565&size=320x240&fps=30"));
   const auto* max_photo = ai_maker::cameraPhotoSize("size=1600x1200");
   assert(max_photo && max_photo->width * max_photo->height == 1920000);
   assert(!ai_maker::cameraPhotoSize("size=4800x3600") &&
@@ -323,8 +347,40 @@ int main() {
          displayed["data"]["mirror_x"] == true);
   assert(call(receiver_reboot, 304, "session.open")["ok"] == true);
   assert(!receiver.pulling && !receiver.display_active);
-  assert(call(receiver_reboot, 305, "camera.display.set", R"({"host":"","format":"jpeg"})")["ok"] == true);
-  assert(call(receiver_reboot, 306, "session.close")["ok"] == true);
+  const auto saved_source = receiver.camera_source;
+  assert(call(receiver_reboot, 305, "camera.display.overlay", R"({"lines":["red",""]})")["code"] == "RESOURCE_CONFLICT");
+  assert(call(receiver_reboot, 306, "camera.display.live", R"({"host":"127.0.0.1"})")["code"] == "INVALID_ARGUMENT");
+  auto live = call(receiver_reboot, 307, "camera.display.live", R"({"host":"192.168.2.99"})");
+  assert(live["data"]["state"] == "queued" && live["data"]["video_height"] == 200);
+  assert(call(receiver_reboot, 308, "program.start")["code"] == "RESOURCE_CONFLICT");
+  assert(call(receiver_reboot, 309, "display.release")["code"] == "RESOURCE_CONFLICT");
+  assert(call(receiver_reboot, 310, "camera.display.overlay", R"({"lines":["bad\nline",""]})")["code"] == "INVALID_ARGUMENT");
+  const auto blank_footer_count = call(receiver_reboot, 311, "camera.display.status")["data"]["overlay_drawn"].as<int>();
+  assert(call(receiver_reboot, 311, "camera.display.overlay", R"({"lines":["Open palm","Red"]})")["data"]["state"] == "queued");
+  receiver.pending = {&receiver.pixel, 266, 199, 234};
+  receiver_reboot.tick(312);
+  const std::array<int, 4> live_picture{27, 0, 266, 199};
+  const std::array<int, 4> footer{0, 200, 320, 40};
+  assert(receiver.painted == live_picture && receiver.last_rectangle == footer);
+  assert(receiver.displayed_lines == std::vector<std::string>({"Open palm", "Red"}));
+  auto live_status = call(receiver_reboot, 313, "camera.display.status");
+  assert(live_status["data"]["live"] == true && live_status["data"]["drawn"] == 1 &&
+         live_status["data"]["overlay_drawn"] == blank_footer_count + 1 && live_status["data"]["last_crc32"] == 234);
+  assert(call(receiver_reboot, 1000, "camera.display.overlay", R"({"lines":["Open palm","Red"]})")["ok"] == true);
+  receiver_reboot.tick(1001);
+  assert(call(receiver_reboot, 1002, "camera.display.status")["data"]["overlay_drawn"] == blank_footer_count + 1);
+  receiver_reboot.tick(2500);
+  live_status = call(receiver_reboot, 2501, "camera.display.status");
+  assert(live_status["data"]["overlay_drawn"] == blank_footer_count + 2 && live_status["data"]["width"] == 0);
+  assert(receiver.displayed_lines.size() == 2 && receiver.camera_source == saved_source);
+  const int stops = receiver.camera_stops;
+  receiver_reboot.tick(10000);
+  assert(receiver.camera_stops == stops + 1 &&
+         call(receiver_reboot, 10000, "camera.display.status")["data"]["live"] == false);
+  assert(call(receiver_reboot, 10001, "camera.display.overlay", R"({"lines":["",""]})")["code"] == "SESSION_REQUIRED");
+  assert(call(receiver_reboot, 10002, "session.open")["ok"] == true);
+  assert(call(receiver_reboot, 10003, "camera.display.set", R"({"host":"","format":"jpeg"})")["ok"] == true);
+  assert(call(receiver_reboot, 10004, "session.close")["ok"] == true);
   ai_maker::DeviceCore old_mode(receiver);
   old_mode.begin();
   old_mode.tick(400);

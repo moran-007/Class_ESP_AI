@@ -189,6 +189,18 @@ python examples/portable/57_camera_jpeg_photo.py --camera-ip 192.168.43.15 --siz
 
 通用固件 dev.19 在相机网页的 JPEG 模式使用 `/stream`，屏幕接收端也优先使用该入口。旧 `/preview` 仍能供旧客户端逐批读取。拍照选档沿用原接口。需要同时打开网页和屏幕时，两边连 CAM 的同一个 IPv4。 [用法、限制与只读测试](开发指南.md#jpeg-长连接预览)
 
+### 浏览器帧率与 RGB565 长连接
+
+新版板载网页的「预览帧率」可选最高、5、10、15、20、25、30 帧/秒。最高档按实际来帧绘制。浏览器每次选择最新帧，切换档位不影响 TFT 的 SPI 设置。实际帧率由相机、Wi-Fi 和电脑处理速度决定。板端支持 RGB565 160×120 和 320×240 长连接，二者每帧分别约 38 KiB 和 150 KiB，网络有限时可以先选 160×120。切换格式或分辨率遇到格式占用时，关闭另一个不同档位的 CAM 观看连接再重试。 [帧协议](../protocols/camera-v1.md#rgb565-长连接)
+
+电脑用现有固件也可以先试帧率选择。从分布式工作树启动本地预览，打开 `http://127.0.0.1:8765/`：
+
+```powershell
+.\.venv\Scripts\python.exe examples/portable/55_camera_relay.py --camera-ip 192.168.3.132 --format jpeg
+```
+
+相机支持原生 JPEG 时，这条命令直接把 JPEG 交给浏览器。用 RGB565 时可将最后的选项换为 `--format rgb565-stream --size 160x120`，新版 CAM 使用长连接，旧板则逐帧取图。电脑本地页的帧率选择仅限当前观看连接，状态显示相机到达电脑的帧率。 Ctrl+C 关闭预览。 [脚本](../examples/portable/55_camera_relay.py)
+
 ## Wi-Fi 预览与后续屏幕接收
 
 板和电脑接入可互访的局域网后，用 USB 建立控制会话。首次配网可使用 [17_wifi.py](../examples/portable/17_wifi.py) 的本地隐藏密码输入。在 CAM 预览中指定 Wi-Fi 传帧。首次打开会初始化传感器，后续请求复用相机、帧缓冲和 HTTP 连接。GPIO48 绿灯和关闭语义沿用 USB 控制会话。

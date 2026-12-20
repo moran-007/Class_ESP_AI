@@ -280,8 +280,11 @@ esp_err_t EspHardware::dashboardGet(httpd_req_t* request) {
     return reply(request, "403 Forbidden", "Access denied");
   const auto query = query_at == std::string_view::npos ? std::string_view{} : uri.substr(query_at + 1);
   if (path == "/preview" || path == "/stream") {
-    if (!query.empty()) return reply(request, "400 Bad Request", "Unsupported preview option");
-    return board.openDashboardViewer(request, path == "/stream");
+    const bool live = path == "/stream";
+    const auto mode = cameraStreamMode(query);
+    if (!mode || (!live && !query.empty()))
+      return reply(request, "400 Bad Request", "Unsupported preview option");
+    return board.openDashboardViewer(request, live, *mode);
   }
   if (path == "/photo") {
     constexpr std::string_view jpeg_suffix = "&format=jpeg";

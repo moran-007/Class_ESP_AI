@@ -1,5 +1,18 @@
 # 本地 USB 协议 v1
 
+## 脱机语音助手
+
+`device.info.capabilities.standalone_voice=true` 表示支持该扩展。原生 USB 提供两种操作。
+
+| 操作 | 会话及参数 |
+| --- | --- |
+| `voice.assistant.status {}` | 只读或控制会话查询，参数为空 |
+| `voice.assistant.configure` | 控制会话保存配置。启用时参数为 `enabled=true`、`url`、`protocol`、`api_key`、`username`、`device_id`、`button_pin`、`record_seconds`、`audio`。关闭时参数为 `{"enabled":false}`，清除助手配置 |
+
+`username` 与 `device_id` 用空字符串表示未填写。`audio` 含 `bclk/ws/din/dout/sd/mic_channel/volume`。两个直连协议须另传 `direct`，字段为 `model/speech_url/speech_api_key/stt_model/tts_model/tts_voice/auth_header/prompt_field/reply_path`。语音地址和密钥同为空时，兼容模式沿用聊天配置。板端校验字段、GPIO 与屏幕资源，接受后持久化。`button_pin=0` 允许在正常运行时读取 BOOT 键，GPIO0 在通用 GPIO 及 I²S 配置中仍是保留脚。USB 控制会话期间助手暂停当前板端问答。
+
+回报公共字段为 `enabled/active/state/error/physical_verified`。启用时另含 `url/protocol/button_pin/record_seconds/audio`，直连模式附公开的 `direct` 参数。回报中 `physical_verified=false`，对应驱动状态与 API 回报。凭据供板端发起 HTTPS 请求使用。 [网络报文](voice-gateway-v1.md#esp32-脱机语音助手)
+
 <!-- sd-media-root:usb:begin -->
 ## SD 测试文件扩展（本次未发布）
 

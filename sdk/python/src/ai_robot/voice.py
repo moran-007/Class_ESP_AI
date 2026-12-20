@@ -1,4 +1,4 @@
-"""Client for the existing /voice-api/v1 voice gateway; no USB required."""
+"""Voice gateway access and configuration for the ESP32 voice assistant."""
 
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -13,8 +13,8 @@ from threading import Event, Lock, Thread, current_thread
 from time import monotonic, sleep
 from urllib import error, parse, request
 
-from .audio import AudioClip, MAX_PCM_BYTES, SAMPLE_RATE, SAMPLE_WIDTH, _duration
-from .errors import ConnectionLostError, RobotError, UnsupportedCapability
+from .audio import AudioClip, MAX_PCM_BYTES, SAMPLE_RATE, SAMPLE_WIDTH, _duration, _int
+from .errors import ConnectionLostError, ProtocolError, RobotError, UnsupportedCapability
 
 
 class VoiceError(RobotError):
@@ -33,6 +33,148 @@ _QUOTA_MARKER = re.compile(
     r"|额度(?:不足|(?:已)?用尽)|余额不足|insufficient (?:account )?balance",
     re.IGNORECASE,
 )
+
+
+def _device_id(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{3,64}", value):
+        raise ValueError("设备 ID 须为 3～64 个字母、数字或 ._:-")
+    return value
+
+
+def _device_token(value: str, label: str = "设备 Token") -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,512}", value):
+        raise ValueError(f"请填写{label}；不能包含空格、换行或非 ASCII 字符")
+    return value
+
+
+_STANDALONE_PROTOCOL = "voice_gateway_v1"
+_STANDALONE_PROTOCOLS = (_STANDALONE_PROTOCOL, "openai_compatible", "custom_json")
+_HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+_JSON_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_DIRECT_SETTINGS = ("model", "stt_model", "tts_model", "tts_voice", "auth_header", "prompt_field", "reply_path")
+
+
+def _standalone_url(url: str, protocol: str) -> str:
+    message = "服务器须为 HTTPS 地址，可使用 ASCII 主机名或 IPv4，地址中不能填写凭据、查询参数或片段"
+    if (not isinstance(url, str) or not url or not url.isascii()
+            or "?" in url or "#" in url or any(ord(char) <= 32 or ord(char) == 127 for char in url)):
+        raise ValueError(message)
+    try:
+        endpoint = parse.urlsplit(url)
+        port = endpoint.port
+    except ValueError:
+        raise ValueError(message) from None
+    if (endpoint.scheme != "https" or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", endpoint.netloc)
+            or port == 0):
+        raise ValueError(message)
+
+    host = endpoint.hostname
+    labels = host.split(".")
+    if len(host) > 253 or any(not _HOST_LABEL.fullmatch(label) for label in labels):
+        raise ValueError(message)
+    if all(label.isdigit() for label in labels):
+        try:
+            host = str(ipaddress.IPv4Address(host))
+        except ValueError:
+            raise ValueError(message) from None
+
+    path = endpoint.path
+    if protocol == _STANDALONE_PROTOCOL:
+        if path not in ("", "/", "/voice-api/v1", "/voice-api/v1/"):
+            raise ValueError("语音网关地址须为 HTTPS 根地址或 /voice-api/v1")
+        path = ""
+    else:
+        if (not re.fullmatch(r"[A-Za-z0-9._~/-]*", path) or "//" in path
+                or any(part in (".", "..") for part in path.split("/"))):
+            raise ValueError("服务器路径仅支持 ASCII 字母、数字和 ._~/-，路径段须非空且不能为 . 或 ..")
+        path = (path.rstrip("/") or "/v1") if protocol == "openai_compatible" else (path or "/")
+
+    origin = f"https://{host}" + (f":{port}" if port not in (None, 443) else "")
+    address = origin + path
+    if len(address) > 255:
+        raise ValueError("板载语音服务器地址最多 255 个 ASCII 字节")
+    return address
+
+
+def _direct_name(name: str, field: str, limit: int) -> str:
+    if not isinstance(name, str) or not 1 <= len(name) <= limit or not re.fullmatch(r"[A-Za-z0-9._:/-]+", name):
+        raise ValueError(f"{field} 须为 1～{limit} 个 ASCII 字母、数字或 ._:/-")
+    return name
+
+
+def _direct_settings(protocol: str, *, model: str, stt_model: str, tts_model: str, tts_voice: str,
+                     auth_header: str, prompt_field: str, reply_path: str) -> dict:
+    if protocol == "openai_compatible":
+        _direct_name(model, "model", 128)
+        if (auth_header, prompt_field, reply_path) != ("Authorization", "text", "answer"):
+            raise ValueError("自定义鉴权头和 JSON 字段仅适用于 custom_json")
+    elif model != "":
+        raise ValueError("custom_json 通过 prompt_field 构造请求，无需填写 model")
+
+    if auth_header not in ("Authorization", "X-API-Key", "Api-Key"):
+        raise ValueError("auth_header 须为 Authorization、X-API-Key 或 Api-Key")
+    if not isinstance(prompt_field, str) or len(prompt_field) > 64 or not _JSON_FIELD.fullmatch(prompt_field):
+        raise ValueError("prompt_field 须为最长 64 字符的 ASCII 字段名")
+    if (not isinstance(reply_path, str) or not 1 <= len(reply_path) <= 128
+            or any(not _JSON_FIELD.fullmatch(part) and not re.fullmatch(r"[0-9]{1,5}", part)
+                   for part in reply_path.split("."))):
+        raise ValueError("reply_path 须为最长 128 字符的点分 JSON 路径，支持字段名和数组下标")
+    return {
+        "model": model,
+        "stt_model": _direct_name(stt_model, "stt_model", 128),
+        "tts_model": _direct_name(tts_model, "tts_model", 128),
+        "tts_voice": _direct_name(tts_voice, "tts_voice", 64),
+        "auth_header": auth_header,
+        "prompt_field": prompt_field,
+        "reply_path": reply_path,
+    }
+
+
+def _standalone_audio(button_pin: int, options: dict) -> dict:
+    audio = {key: options[key] for key in ("bclk", "ws", "din", "dout", "sd", "mic_channel", "volume")}
+    pins = [_int(button_pin, 0, 48, "button_pin")]
+    pins.extend(_int(audio[key], 0, 48, key) for key in ("bclk", "ws", "din", "dout"))
+    sd = _int(audio["sd"], -1, 48, "sd")
+    if sd != -1:
+        pins.append(sd)
+    if len(set(pins)) != len(pins):
+        raise ValueError("按键与音频信号的 GPIO 须互不重复")
+    if audio["mic_channel"] not in ("left", "right"):
+        raise ValueError("mic_channel 须为 left 或 right")
+    _int(audio["volume"], 0, 100, "volume")
+    return audio
+
+
+def _standalone_status(reply: dict) -> dict:
+    try:
+        status = {key: reply[key] for key in ("enabled", "active", "state", "error", "physical_verified")}
+        if (type(status["enabled"]) is not bool or type(status["active"]) is not bool
+                or not isinstance(status["state"], str) or not isinstance(status["error"], str)
+                or status["physical_verified"] is not False):
+            raise ValueError
+        if status["enabled"]:
+            protocol = reply["protocol"]
+            if protocol not in _STANDALONE_PROTOCOLS:
+                raise ValueError
+            url = reply["url"]
+            _standalone_url(url, protocol)
+            status.update(
+                url=url,
+                protocol=protocol,
+                button_pin=reply["button_pin"],
+                record_seconds=_int(reply["record_seconds"], 1, 10, "record_seconds"),
+                audio=_standalone_audio(reply["button_pin"], reply["audio"]),
+            )
+            if protocol != _STANDALONE_PROTOCOL:
+                direct = reply["direct"]
+                settings = _direct_settings(protocol, **{key: direct[key] for key in _DIRECT_SETTINGS})
+                speech_url = direct["speech_url"]
+                if speech_url != "" or protocol == "custom_json":
+                    _standalone_url(speech_url, "openai_compatible")
+                status["direct"] = {**settings, "speech_url": speech_url}
+    except (KeyError, TypeError, ValueError):
+        raise ProtocolError("板载语音助手状态回执无效") from None
+    return status
 
 
 def _reports_quota(value, depth=0):
@@ -142,15 +284,11 @@ class VoiceClient:
 
     def AIID(self, device_id: str) -> None:
         """Set the registered device ID in memory without making a request."""
-        if not isinstance(device_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{3,64}", device_id):
-            raise ValueError("设备 ID 须为 3～64 个字母、数字或 ._:-")
-        self._headers["X-Device-ID"] = device_id
+        self._headers["X-Device-ID"] = _device_id(device_id)
 
     def AItoken(self, token: str) -> None:
         """Set the device Token in memory without making a request."""
-        if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,512}", token):
-            raise ValueError("请填写设备 Token；不能包含空格、换行或非 ASCII 字符")
-        self._headers["Authorization"] = f"Bearer {token}"
+        self._headers["Authorization"] = f"Bearer {_device_token(token)}"
 
     set_device_id = AIID
     set_token = AItoken
@@ -472,6 +610,73 @@ class RobotVoice:
     def set(self, url, device_id=None, token=None, *, timeout=90):
         """Set the PC-side gateway credentials for this Robot object."""
         self._client = VoiceClient(url, device_id, token, timeout=timeout)
+
+    def _check_standalone(self):
+        if self._robot._info.get("capabilities", {}).get("standalone_voice") is not True:
+            raise UnsupportedCapability("当前固件未声明 standalone_voice 能力")
+
+    def standalone_status(self) -> dict:
+        """Read the saved board-side voice mode and current state over USB."""
+        self._check_standalone()
+        return _standalone_status(self._robot._request("voice.assistant.status"))
+
+    def configure_standalone(
+        self, *, enabled: bool, url: str | None = None, protocol: str = _STANDALONE_PROTOCOL,
+        api_key: str | None = None, username: str | None = None, device_id: str | None = None,
+        button_pin: int = 2, record_seconds: int = 4, bclk: int = 42, ws: int = 41,
+        din: int = 21, dout: int = 40, sd: int = 39, mic_channel: str = "left", volume: int = 20,
+        model: str | None = None, speech_url: str | None = None, speech_api_key: str | None = None,
+        stt_model: str = "whisper-1", tts_model: str = "tts-1", tts_voice: str = "alloy",
+        auth_header: str = "Authorization", prompt_field: str = "text", reply_path: str = "answer",
+    ) -> dict:
+        """Save the ESP32's selected voice service, or clear it with enabled=False."""
+        self._check_standalone()
+        if self._robot._read_only:
+            raise UnsupportedCapability("保存板载语音助手配置需要 USB 控制连接")
+        if type(enabled) is not bool:
+            raise ValueError("enabled 须为布尔值")
+        if not enabled:
+            return _standalone_status(self._robot._request("voice.assistant.configure", {"enabled": False}))
+
+        if protocol not in _STANDALONE_PROTOCOLS:
+            raise ValueError("protocol 须为 voice_gateway_v1、openai_compatible 或 custom_json")
+        if username is None:
+            username = ""
+        if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9._@:-]{0,64}", username):
+            raise ValueError("用户名最多 64 个 ASCII 字母、数字或 ._@:-")
+        if device_id is None:
+            device_id = ""
+        if device_id != "":
+            _device_id(device_id)
+        profile = {
+            "enabled": True, "url": _standalone_url(url, protocol), "protocol": protocol,
+            "api_key": _device_token(api_key, "API 密钥"), "username": username, "device_id": device_id,
+            "button_pin": button_pin, "record_seconds": _int(record_seconds, 1, 10, "record_seconds"),
+            "audio": _standalone_audio(button_pin, dict(
+                bclk=bclk, ws=ws, din=din, dout=dout, sd=sd, mic_channel=mic_channel, volume=volume,
+            )),
+        }
+        if protocol == _STANDALONE_PROTOCOL:
+            if (any(value not in (None, "") for value in (model, speech_url, speech_api_key))
+                    or (stt_model, tts_model, tts_voice, auth_header, prompt_field, reply_path)
+                    != ("whisper-1", "tts-1", "alloy", "Authorization", "text", "answer")):
+                raise ValueError("模型、独立语音地址和 JSON 映射仅适用于直连协议")
+        else:
+            if device_id:
+                raise ValueError("device_id 仅用于 voice_gateway_v1")
+            settings = _direct_settings(
+                protocol, model="" if model is None else model, stt_model=stt_model, tts_model=tts_model,
+                tts_voice=tts_voice, auth_header=auth_header, prompt_field=prompt_field, reply_path=reply_path,
+            )
+            if protocol == "custom_json" or speech_url not in (None, "") or speech_api_key not in (None, ""):
+                settings["speech_url"] = _standalone_url(speech_url, "openai_compatible")
+                settings["speech_api_key"] = _device_token(speech_api_key, "语音服务 API 密钥")
+            else:
+                settings.update(speech_url="", speech_api_key="")
+            profile["direct"] = settings
+        if len(json.dumps(profile, separators=(",", ":"))) > 3072:
+            raise ValueError("板载语音助手配置最多 3072 个序列化字节")
+        return _standalone_status(self._robot._request("voice.assistant.configure", profile))
 
     def _configured(self):
         if self._client is None:

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <optional>
 #include <string_view>
 
 namespace ai_maker {
@@ -59,6 +60,26 @@ constexpr size_t kCameraMaxRgbPhotoHeight = 1200;
 constexpr size_t kCameraPreviewFrames = 6;
 constexpr char kCameraStreamVersion[] = "latest-v1";
 constexpr size_t kCameraStreamRecordBytes = 12;
+
+struct CameraStreamMode {
+  CameraFormat format = CameraFormat::Jpeg;
+  bool qvga = true;
+
+  constexpr size_t width() const { return qvga ? kCameraQvgaWidth : kCameraQvgaWidth / 2; }
+  constexpr size_t height() const { return qvga ? kCameraQvgaHeight : kCameraQvgaHeight / 2; }
+  constexpr bool operator==(const CameraStreamMode& other) const {
+    return format == other.format && qvga == other.qvga;
+  }
+};
+
+inline constexpr std::optional<CameraStreamMode> cameraStreamMode(std::string_view query) {
+  if (query.empty()) return CameraStreamMode{};
+  if (query == "format=rgb565" || query == "format=rgb565&size=160x120")
+    return CameraStreamMode{CameraFormat::Rgb565, false};
+  if (query == "format=rgb565&size=320x240")
+    return CameraStreamMode{CameraFormat::Rgb565, true};
+  return std::nullopt;
+}
 
 struct CameraPhotoSize {
   std::string_view selection;

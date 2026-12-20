@@ -1,6 +1,6 @@
 # AI小创客分布式SDK
 
-本分支 SDK **0.18.0+distributed.1** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
+本分支源码 SDK **0.18.0+distributed.2** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [安装与兼容说明](../../docs/AI实验室分支使用说明.md)。
 
 <!-- sd-integration:sdk-overview:begin -->
 本轮未发布源码增加 `sd_files=true` 对应的 `robot.sd.mount/create_test_directory/write_bytes/write_text/read_bytes/read_text/list_files/abort_upload`。文件操作限 `/ai_maker_test`，只向本次会话新建目录独占创建ASCII文件名，不覆盖、不删除、不格式化；最多1MiB/文件、768字节/上传块、长度与CRC32提交校验，失败保留部分文件且不自动重发。普通控制会话中使用，只有 `status()`为只读缓存；挂载后保留SD引脚声明，`release()`负责卸载清理。
@@ -89,6 +89,8 @@ with Robot(port="COM5") as robot:
 可在单份 Python 文件中用 `robot.setwifi(name, password)` 配网，后续复用同一个 `robot`。SDK 0.8.3 起默认输出配网阶段，传 `progress=False` 可关闭。`robot.listwifi()` 查询当前连接，`robot.clearwifi()` 清除板端保存的网络。旧入口 `robot.wifi.connect/status/clear` 仍可使用，需要固件声明 `wifi_provisioning`。只需查看时可用 `Robot(port="COM5", read_only=True)`。
 
 SDK 0.9.0 可用 `VoiceClient(url, device_id, token).ask(text)` 连接现有 AI 网关。也可以创建 `VoiceClient(url)` 后分别调用 `ai.AIID(device_id)` 和 `ai.AItoken(token)`。`robot.ai` 直接设置凭据时使用原项目网关，也可先调用 `robot.ai.set(url)` 指定服务器。按下按钮可调用 `robot.ai.record_start()`，松开调用 `robot.ai.record_end()`，自动提交录音并逐段打印和播报回复。完整程序见 [AI 测试目录](../../tests/ai/README.md)。
+
+N16R8 通用固件 dev.21 可用 `robot.ai.configure_standalone()` 一次性保存服务器和语音助手配置。板子独立供电后，按键录音、问答、屏幕显示和功放播报均在板端发起。 [接线与配置](../../docs/ESP32脱机语音助手.md)
 
 ## 保存到开发板，通电独立运行
 

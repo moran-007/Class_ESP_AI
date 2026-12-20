@@ -165,6 +165,15 @@ def _balance_rgb(pixels, width, height, gains):
             return corrected.tobytes()
 
 
+def _white_balance(gains):
+    if not isinstance(gains, (tuple, list)) or len(gains) != 3 or any(
+        type(gain) not in (int, float) or not 0.25 <= gain <= 4 or not math.isfinite(gain)
+        for gain in gains
+    ):
+        raise ValueError("white_balance 须为三个 0.25～4 的有限 RGB 增益")
+    return tuple(gains)
+
+
 def _requested_format(settings, format):
     requested = settings.format if format is None else format
     if settings.model in _RAW_ONLY:
@@ -173,6 +182,32 @@ def _requested_format(settings, format):
         if requested == "auto":
             return "rgb565"
     return requested
+
+
+def _http_frame_metadata(response):
+    fields = {"frame_id": "X-Camera-Frame", "width": "X-Camera-Width",
+              "height": "X-Camera-Height", "bytes": "Content-Length",
+              "crc32": "X-Camera-Crc32", "sensor_pid": "X-Camera-Sensor",
+              "age_ms": "X-Camera-Age-Ms"}
+    meta = {"pixel_format": response.getheader("X-Camera-Format"),
+            "byte_order": response.getheader("X-Camera-Byte-Order")}
+    if meta["pixel_format"] == "rgb565":
+        fields["stride_bytes"] = "X-Camera-Stride"
+    for key, name in fields.items():
+        value = response.getheader(name, "")
+        if re.fullmatch("[0-9]{1,10}", value) is None:
+            raise ProtocolError(f"相机 Wi-Fi 回执 {name} 无效")
+        meta[key] = int(value)
+    return meta
+
+
+def _display_host(host: str) -> str:
+    if not isinstance(host, str):
+        raise ValueError("host 须为相机板的 IPv4 地址")
+    address = ipaddress.IPv4Address(host)
+    if address.packed[0] in (0, 127) or address.packed[0] >= 224:
+        raise ValueError("host 须为相机板的局域网单播 IPv4 地址")
+    return str(address)
 
 
 @dataclass(frozen=True)
@@ -237,19 +272,7 @@ class _WifiStream:
                         raise ProtocolError(f"相机 Wi-Fi 取图失败，HTTP {response.status}")
                     if response.chunked or response.getheader("Content-Type") != "application/octet-stream":
                         raise ProtocolError("相机 Wi-Fi 帧响应格式无效")
-                    fields = {"frame_id": "X-Camera-Frame", "width": "X-Camera-Width",
-                              "height": "X-Camera-Height", "bytes": "Content-Length",
-                              "crc32": "X-Camera-Crc32", "sensor_pid": "X-Camera-Sensor",
-                              "age_ms": "X-Camera-Age-Ms"}
-                    meta = {"pixel_format": response.getheader("X-Camera-Format"),
-                            "byte_order": response.getheader("X-Camera-Byte-Order")}
-                    if meta["pixel_format"] == "rgb565":
-                        fields["stride_bytes"] = "X-Camera-Stride"
-                    for key, name in fields.items():
-                        value = response.getheader(name, "")
-                        if re.fullmatch("[0-9]{1,10}", value) is None:
-                            raise ProtocolError(f"相机 Wi-Fi 回执 {name} 无效")
-                        meta[key] = int(value)
+                    meta = _http_frame_metadata(response)
                     header = _FrameHeader.parse(meta, self._settings, self._requested)
                     age_ms = _number(meta, "age_ms", 0, 0xffffffff)
                     payload = response.read(header.size)
@@ -292,12 +315,7 @@ class Camera:
             raise ValueError("相机 format 须为 auto、jpeg 或 rgb565")
         if byte_order not in ("auto", "big", "little") or channel_order not in ("rgb", "bgr"):
             raise ValueError("RGB565 字节序须为 auto/big/little，通道顺序须为 rgb/bgr")
-        if not isinstance(white_balance, (tuple, list)) or len(white_balance) != 3 or any(
-            type(gain) not in (int, float) or not 0.25 <= gain <= 4 or not math.isfinite(gain)
-            for gain in white_balance
-        ):
-            raise ValueError("white_balance 须为三个 0.25～4 的有限 RGB 增益")
-        settings = CameraSettings(model, format, byte_order, channel_order, tuple(white_balance))
+        settings = CameraSettings(model, format, byte_order, channel_order, _white_balance(white_balance))
         with self._lock:
             self._settings = settings
         return settings
@@ -364,14 +382,7 @@ class Camera:
         self._require("camera_display")
         if format not in ("jpeg", "rgb565"):
             raise ValueError("format 须为 jpeg 或 rgb565")
-        if host is not None:
-            if not isinstance(host, str):
-                raise ValueError("host 须为相机板的 IPv4 地址或 None")
-            address = ipaddress.IPv4Address(host)
-            first_octet = address.packed[0]
-            if first_octet in (0, 127) or first_octet >= 224:
-                raise ValueError("host 须为相机板的局域网单播 IPv4 地址")
-        args: dict[str, str | bool | int] = {"host": host or "", "format": format}
+        args: dict[str, str | bool | int] = {"host": "" if host is None else _display_host(host), "format": format}
         if mirror_x is not None:
             if type(mirror_x) is not bool:
                 raise ValueError("mirror_x 须为布尔值或 None")
@@ -385,6 +396,24 @@ class Camera:
                 self._require("display_spi_15mhz")
             args["spi_hz"] = spi_hz
         return self._robot._request("camera.display.set", args)
+
+    def begin_live_display(self, host: str) -> dict:
+        """Temporarily show remote JPEG and reserve a footer in the current USB session."""
+        self._require("camera_display_live")
+        return self._robot._request("camera.display.live", {"host": _display_host(host)})
+
+    def display_overlay(self, first: str, second: str = "") -> dict:
+        """Update the two live display lines. Refresh within 1.5 seconds to keep them visible."""
+        self._require("camera_display_live")
+        for line in (first, second):
+            if not isinstance(line, str) or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in line):
+                raise ValueError("识别文字须为不含控制字符的单行文字")
+            try:
+                if len(line.encode("utf-8")) > 96:
+                    raise ValueError("每行识别文字最多 96 个 UTF-8 字节")
+            except UnicodeEncodeError as error:
+                raise ValueError("识别文字须为有效的 UTF-8") from error
+        return self._robot._request("camera.display.overlay", {"lines": [first, second]})
 
     @contextmanager
     def stream(self, *, timeout: float = 8.0):

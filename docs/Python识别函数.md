@@ -4,6 +4,33 @@
 
 用[一条命令安装](AI实验室分支使用说明.md)后，在IDE中选择同一Python解释器。直接运行[52 图像预览](../examples/portable/ai_labs/52_image_preview.py)或[53 手势预览](../examples/portable/ai_labs/53_gesture_preview.py)。两个示例只用电脑摄像头和弹窗。
 
+## 板载摄像头与电脑识别
+
+CAM 板保存相机配置并接入与电脑互访的 Wi-Fi，启用板载相机网页。电脑用当前分布式分支 SDK 取图和推理。需要上屏时，让另一块已保存屏幕接线的板通过 USB 接电脑。下面的 IP 和 COM 按实际设备替换。CAM 的地址可以从路由器或 [54 号只读例程](../examples/portable/54_board_web.py) 查询。
+
+```powershell
+# 只在电脑返回一个颜色结果
+.\.venv\Scripts\python.exe examples/portable/63_board_vision.py --camera-ip 192.168.3.132 --mode color --once
+
+# 连续识别物体类别和颜色，更新 COM4 屏幕
+.\.venv\Scripts\python.exe examples/portable/63_board_vision.py --camera-ip 192.168.3.132 --screen-port COM4
+```
+
+| 模式 | 推理与输出 |
+| --- | --- |
+| `--mode object`（默认） | 内置 EfficientNet-Lite0 分类和颜色。可用 `--image-model 路径.npz` 换成课堂训练的分类模型。 |
+| `--mode gesture` | 现有 MediaPipe 单手手势和颜色，结果写入 `pose.kind="hand_gesture"`。 |
+| `--mode pose --image-model 路径.npz` | 用已有的课堂 NPZ 朝向分类模型识别离散标签，例如正面、侧面，结果写入 `pose.kind="orientation"`。 |
+| `--mode color` | 只检查画面中央一半宽、一半高的固定窗口，适合测试红、橙、黄、绿、青、蓝、紫、粉色。 |
+
+各模式的颜色字段均使用同一中央窗口。把单个目标放在中间并尽量盖住窗口，保持光照均匀。首版只接受占窗口至少 35% 且占参与颜色统计像素至少 60% 的颜色，白灰、暗部和混色可能返回空。白平衡可用 `--white-balance R G B` 调整，默认 `1 1 1`。模型分值阈值默认 `--min-score 0.65`，标签默认需 `--stable-frames 3` 个不同的处理帧连续一致。各字段独立确认，换物体或失去目标时清掉对应的上次结果。
+
+终端输出一行一个 JSON。关键字段有 `status`、`source`、`frame_id`、`object`、`pose`、`color`。模型结果携带 `label`、`name`、`score`、`score_kind` 和 `model_id`。颜色有 `label`、`name` 和 `coverage`，后者是颜色在固定窗口里的像素占比。没有确认的字段为 `null`。连续模式按 Ctrl+C 释放会话。 `--once` 只输出一条，等到所选模式的主字段有效时退出 0，默认等待 12 秒，到时输出最近状态并退出 2。带屏幕的单次成功结果停留约 1.5 秒。连接配置或程序错误走标准错误，退出码 1。
+
+相机格式默认 `--format auto`。可固定 `jpeg` 或 `rgb565`。CAM 板保持普通网页服务状态，USB 控制接管 CAM 会暂停取流。屏幕脚本使用保存的面板与方向，打开控制会话会临时接管屏幕和正在运行的 Program。相机错误及长期无新帧时清掉屏幕旧值。退出后按现有固件策略恢复默认页。 [参数与 SDK 合同](SDK函数说明与示例_V0.6.md#板载摄像头的电脑推理接口) · [验证记录](verification.md#board-camera-host-vision)
+
+要在同一块屏幕看实时画面与结果，在上面的连续运行命令加 `--live-screen`。需要支持原生 JPEG 的 CAM、已配网并声明 `camera_display_live` 的屏幕板。屏幕板通过 Wi-Fi 直接接收 JPEG，电脑通过 USB 更新底部两行文字。同一 CAM 的两个观看槽位分别供电脑与屏幕板使用。运行结束释放 USB 会话及临时画面，保留板卡保存的配置。屏幕画面与标签各自取最新有效数据。短时抖动时电脑继续等待，标签按原有 1.5 秒时效清除。连续约 4 秒没有可用于识别的新帧，底部显示「识别重连中」，收到正常帧后自动恢复。
+
 ## 只配置屏幕，然后调用和判断
 
 以下程序运行会打开电脑摄像头并改变真实屏幕。串口和方向采用当前用户选择的 **COM4、rotation=3**，不改原`hardware_defaults.py`。
@@ -91,6 +118,7 @@ finally:
 | --- | --- |
 | `ai.gesture(min_score=.65,stable_frames=3)` | 参数仅限关键字；每次调用最多9帧，要求1～9帧内指定数量的连续相同单手类别。每次从新状态开始，不复用上一调用的候选。 |
 | `recognize_gesture(camera=0,model_dir=None,min_score=.65,stable_frames=3)` | 全部仅限关键字；单次调用并关闭自有资源。循环推荐`Vision`。 |
+| `ai.gesture_frame(frame, min_score=.65)` | 对单个外部 SDK `Frame` 调用现有手势模型。返回与 `gesture()` 相同形状的结果，返回图像由调用方关闭。连续帧的稳定判断可交给 `BoardVision`。 |
 | `ai.close()` / `with Vision()` | 关闭自有相机及两个已加载模型，幂等；返回的图片由调用者拥有，不会被close偷偷关闭。 |
 
 可识别标签为`Thumb_Up`、`Open_Palm`、`Closed_Fist`、`Pointing_Up`、`Thumb_Down`、`Victory`、`ILoveYou`，对应中文在`name`。无手、多手、未知类别、低分、未稳定、关键点出框或推理后帧超过1秒会拒识。时刻是本机读取帧后的单调时钟，不能证明摄像头驱动没有缓冲延迟。同步驱动读取/推理没有硬实时截止时间，9帧上限不等于固定秒数保证。

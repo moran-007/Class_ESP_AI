@@ -35,7 +35,7 @@ FAMILY = "ai-maker-s3"
 READ_ONLY_OPS = frozenset({"device.info", "device.status", "pins.list", "config.get",
                            "program.info", "pages.info", "audio.info", "wifi.status", "clock.status", "sd.status",
                            "wireless.status", "wireless.events", "camera.web.status", "camera.config.get", "camera.sensor.get",
-                           "camera.display.status", "web.status", "web.dashboard.get"})
+                           "camera.display.status", "web.status", "web.dashboard.get", "voice.assistant.status"})
 
 
 def _integer(value: int, label: str, minimum: int, maximum: int) -> int:

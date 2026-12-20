@@ -34,6 +34,29 @@ class Board:
 
 
 class CameraTest(unittest.TestCase):
+    def test_live_display_commands_require_local_control_and_validate_labels(self):
+        class Receiver:
+            _info = {"capabilities": {"camera_display_live": True}}
+            _read_only = True
+
+            def _request(self, op, args=None):
+                return op, args
+
+        board = Receiver()
+        camera = Camera(board)
+        with self.assertRaises(UnsupportedCapability):
+            camera.begin_live_display("192.168.3.132")
+        board._read_only = False
+        with self.assertRaises(ValueError):
+            camera.begin_live_display("127.0.0.1")
+        for bad in ("line\nline", "x" * 97, "\ud800", 12):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                camera.display_overlay(bad)
+        self.assertEqual(camera.begin_live_display("192.168.3.132"),
+                         ("camera.display.live", {"host": "192.168.3.132"}))
+        self.assertEqual(camera.display_overlay("手势 点赞", "颜色 红色"),
+                         ("camera.display.overlay", {"lines": ["手势 点赞", "颜色 红色"]}))
+
     def test_standalone_status_and_persistent_switch(self):
         class WebBoard:
             _read_only = True

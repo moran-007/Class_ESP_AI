@@ -86,6 +86,13 @@ void reject(JsonDocument& response, const char* code, const char* message) {
 }
 }
 
+bool DeviceCore::applyEffectiveClock(const ClockSpec& spec) {
+  ClockSpec effective = spec;
+  // TLS uses network time even when the clock display feature is disabled.
+  effective.enabled = effective.enabled || voice_config_.enabled;
+  return hardware_.applyClock(effective);
+}
+
 void DeviceCore::loadClock() {
   if (!hardware_.clockAvailable()) return;
   clock_spec_ = ClockSpec{}; clock_saved_ = false; clock_error_.clear(); clock_record_.clear();
@@ -98,7 +105,7 @@ void DeviceCore::loadClock() {
     }
     clock_saved_ = true;
   }
-  if (!hardware_.applyClock(clock_spec_)) clock_error_ = "hardware_error";
+  if (!applyEffectiveClock(clock_spec_)) clock_error_ = "hardware_error";
 }
 
 void DeviceCore::tickClock(uint32_t) {
@@ -134,9 +141,9 @@ void DeviceCore::dispatchClock(const std::string& op, JsonObjectConst args, Json
         "Clock settings save failed; previous record and runtime settings retained" :
         "Clock settings save and rollback were not confirmed; inspect status and configure explicitly");
     }
-    if (!hardware_.applyClock(candidate)) {
+    if (!applyEffectiveClock(candidate)) {
       const bool restored_storage = hardware_.saveClock(clock_record_);
-      const bool restored_runtime = hardware_.applyClock(clock_spec_);
+      const bool restored_runtime = applyEffectiveClock(clock_spec_);
       clock_error_ = restored_storage && restored_runtime ? "hardware_error" : "rollback_failed";
       if (!restored_storage) clock_saved_ = false;
       return reject(response, "HARDWARE_ERROR", restored_storage && restored_runtime ?

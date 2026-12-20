@@ -14,6 +14,7 @@
 #include <atomic>
 #endif
 #ifdef AI_MAKER_UNIFIED_BOARD
+#include "board_voice_gateway.h"
 #include <esp_wifi_types.h>
 #include <mutex>
 #endif
@@ -84,6 +85,14 @@ class EspHardware final : public Hardware {
   CameraDisplayFrame takeCameraDisplayFrame() override;
   void returnCameraDisplayFrame() override;
   CameraDisplayFeed cameraDisplayFeed() const override;
+  bool loadVoiceAssistant(std::string& settings) override;
+  bool saveVoiceAssistant(const std::string& settings) override;
+  VoicePcm allocateVoicePcm(size_t size) override { return BoardVoiceGateway::allocate(size); }
+  bool startVoiceDialogue(const StandaloneVoiceConfig& config, VoicePcm pcm) override {
+    return voice_gateway_.start(config, std::move(pcm));
+  }
+  VoiceGatewayResult takeVoiceDialogue() override { return voice_gateway_.takeResult(); }
+  void cancelVoiceDialogue() override { voice_gateway_.cancel(); }
   bool videoDisplay(int x, int y, int width, int height, uint16_t* pixels, uint32_t spi_hz) override {
     return display_.video(x, y, width, height, pixels, spi_hz);
   }
@@ -161,6 +170,9 @@ class EspHardware final : public Hardware {
   BoardDisplay display_;
   BoardAudio audio_;
   BoardClock clock_;
+#ifdef AI_MAKER_UNIFIED_BOARD
+  BoardVoiceGateway voice_gateway_;
+#endif
   BoardSd sd_;
 #if defined(AI_MAKER_CAM_BOARD) || defined(AI_MAKER_UNIFIED_BOARD)
   CameraConfig camera_config_;
@@ -252,7 +264,8 @@ class EspHardware final : public Hardware {
   std::atomic<bool> dashboard_capture_requested_{false};
   std::atomic<bool> dashboard_direct_capture_{false};
   std::atomic<uint32_t> dashboard_rgb_until_ms_{0};
-  uint8_t* dashboard_latest_jpeg_ = nullptr;
+  CameraStreamMode dashboard_stream_mode_;
+  uint8_t* dashboard_latest_frame_ = nullptr;
   size_t dashboard_latest_size_ = 0;
   uint32_t dashboard_stream_epoch_ = 0;
   uint32_t dashboard_latest_seq_ = 0, dashboard_latest_crc_ = 0;
@@ -261,11 +274,13 @@ class EspHardware final : public Hardware {
   static void dashboardCaptureTask(void*);
   static void dashboardViewerTask(void*);
   bool startDashboardCapture();
+  bool startDashboardCaptureLocked(CameraStreamMode);
+  void resetDashboardStreamLocked();
   void cancelDashboardCapture();
   bool drainDashboardViewers();
   void dashboardCaptureLoop();
-  esp_err_t openDashboardViewer(httpd_req_t*, bool live);
-  esp_err_t sendDashboardViewer(httpd_req_t*, uint32_t epoch, bool live);
+  esp_err_t openDashboardViewer(httpd_req_t*, bool live, CameraStreamMode);
+  esp_err_t sendDashboardViewer(httpd_req_t*, uint32_t epoch, bool live, CameraStreamMode);
   esp_err_t dashboardPhoto(httpd_req_t*, const CameraPhotoSize&, CameraFormat);
   bool dashboardAllowed(httpd_req_t*, bool write) const;
   static esp_err_t dashboardGet(httpd_req_t*);

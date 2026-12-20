@@ -6,15 +6,15 @@
 
 | 项目 | 版本与要求 |
 | --- | --- |
-| 固件 | 本分支的 `0.12.0-dev.20-standalone.1`，从 [dev.20 预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20) 开发。通用 ESP32-S3 N16R8，原生 USB、16 MiB Flash、8 MiB OPI PSRAM、GPIO48 板载 RGB。 |
-| Python SDK | `ai-maker-robot==0.18.0+distributed.1.standalone.1`，Python 3.11 或更新版本，导入名 `ai_robot`。新自检要求板端声明 `standalone_hardware_tests=true`。 |
+| 固件 | 本分支的 `0.12.0-dev.21`，从 [dev.20 预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20) 开发。通用 ESP32-S3 N16R8，原生 USB、16 MiB Flash、8 MiB OPI PSRAM、GPIO48 板载 RGB。 |
+| Python SDK | `ai-maker-robot==0.18.0+distributed.2`，Python 3.11 或更新版本，导入名 `ai_robot`。新自检要求板端声明 `standalone_hardware_tests=true`。 |
 | 安装 | `./firmware/build.ps1 -Board n16r8-unified -BuildDirectory (Join-Path $PWD 'build/native-usb-unified-hardware-tests')` 从工程根目录编译。 [本地应用 BIN](../build/native-usb-unified-hardware-tests/ai_maker_s3.ino.bin) · [构建与 SHA256 清单](../build/native-usb-unified-hardware-tests/build-manifest.json) · [固件与分区说明](../docs/固件安装与版本兼容.md) |
 
 本地构建的 [离线安装包](../output/standalone-sdk) 适用于 Windows x64 的 Python 3.14。其他支持的平台可在有网且系统、Python 版本和架构与目标电脑一致的环境运行第一行，再把 `wheelhouse` 拷到离线电脑安装。使用本机构建包时，将第二行的目录替换为 `.\output\standalone-sdk`。
 
 ```powershell
 python -m pip wheel --wheel-dir .\wheelhouse .\sdk\python
-python -m pip install --no-index --find-links .\wheelhouse "ai-maker-robot==0.18.0+distributed.1.standalone.1"
+python -m pip install --no-index --find-links .\wheelhouse "ai-maker-robot==0.18.0+distributed.2"
 python -c "import ai_robot; print(ai_robot.__version__)"
 ```
 
@@ -109,8 +109,9 @@ with Robot(port="COM5", read_only=True) as robot:
 - 35–41 使用 ESP32 的板载或外接 DVP 相机。新板可用 35 保存板载预设，或用 41 保存外接映射。38 在 CAM 板同时接 SPI 屏时，用文件顶部的非重叠接线，并核对本板丝印。修改相机接线前检查板上已保存的屏幕、舵机和 Program 是否占脚。 [相机预设与 GPIO](../docs/N16R8通用固件与板载网页.md)
 - 板载 RGB 已用作无线连接指示灯时，先关闭连接指示再使用依赖 RGB 的测试。带独立 BL 脚的屏幕才使用 22。
 - 原来配置为远程 CAM 投屏接收端的板，先用已有的 `58_camera_display.py --port COM5 --off` 关闭接收。保存了屏幕映射和远程投屏来源的板，上电时会优先启动投屏。 [原投屏配置例程](../examples/portable/58_camera_display.py)
+- 启用了脱机语音助手的板开机优先运行助手。固化测试可用另一块板，也可在保留原设置后停用助手。停用会清除助手配置。 [助手配置与停用](../docs/ESP32脱机语音助手.md)
 - 42–48 需要本地 Wi-Fi 或 SNTP。42 和 46 用支持隐藏输入的终端。已配置 ESP-NOW 角色时，STA 连到路由器前需关闭该角色或切换到 LAN 模式。网页布局和权限先经 USB 写读，重启后由板载服务恢复，可在同网段浏览器确认。 [局域网与板载网页](../docs/N16R8通用固件与板载网页.md)
 
 ## 验证状态
 
-50 项均已通过 SDK 保存和统一 C++ 核心模拟重启检查。ESP32-S3 N16R8 目标已编译。实板接线、声音、画面和物理断电复位待现场验证。 [验证记录](../docs/verification.md#standalone-hardware-tests)
+50 项均已通过 SDK 保存和统一 C++ 核心模拟重启检查。ESP32-S3 N16R8 目标已编译。实板接线、声音、画面和物理断电复位待现场验证。 [验证记录](../docs/verification.md#integrated-dev20-hardware-tests)

@@ -166,7 +166,8 @@ void DeviceCore::tickDashboard(uint32_t now_ms) {
   if (cameraEnabled() && camera_config_.expected_sensor_pid == kOv3660Pid)
     snapshot["camera_jpeg_photo_max"] = "2048x1536";
   snapshot["program_running"] = program_running_; snapshot["editable"] = !dashboard_token_.empty();
-  if (!camera_display_host_.empty()) writeCameraDisplay(snapshot["camera_display"].to<JsonObject>());
+  if (!camera_display_host_.empty() || !live_display_host_.empty())
+    writeCameraDisplay(snapshot["camera_display"].to<JsonObject>());
   snapshot["program_action_result"] = dashboard_result_;
   if (!camera_config_error_.empty()) snapshot["camera_config_error"] = camera_config_error_;
   std::string status;

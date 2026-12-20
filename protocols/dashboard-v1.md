@@ -28,12 +28,15 @@
 | `GET /frame?format=jpeg` | `0.12.0-dev.12` 的 320×240 原生 JPEG 帧。需镜头支持 JPEG，响应为 `image/jpeg` |
 | `GET /preview` | dev.14 分批连续 JPEG，按帧给出长度和 CRC32。 [预览记录格式](camera-v1.md#高速预览与原生-jpeg-照片) |
 | `GET /stream` | dev.19 JPEG 长连接，每帧含长度、CRC32 和采集序号，使用 TCP 80。 [长连接记录格式](camera-v1.md#jpeg-长连接) |
+| `GET /stream?format=rgb565&size=160x120` 或 `size=320x240` | RGB565 长连接，沿用帧记录头并声明字节序与行距。 [格式与并发限制](camera-v1.md#rgb565-长连接) |
 | `GET /photo?size=…` | `0.12.0-dev.11` 原生分辨率新照片，分块 RGB565。尺寸和限制见 [相机协议](camera-v1.md#通用固件的分辨率与拍照) |
 | `GET /photo?size=…&format=jpeg` | dev.14 单张原生 JPEG，由相机临时切到所选分辨率。 [照片档位](camera-v1.md#高速预览与原生-jpeg-照片) |
 | `POST /api/dashboard` | 保存布局，JSON 参数与 USB 设置相同 |
 | `POST /api/program` | `{"action":"start"}` 或 `{"action":"stop"}`，操作已固化的 Program |
 
 `camera_preview_default` 给出网页初选格式。保存 OV3660 预设时为 `jpeg`，其他相机配置为 `rgb565`。客户端可忽略此字段，并以自己的取帧请求指定格式。
+
+相机模块的「预览帧率」只控制当前网页的绘制上限，支持最高、5、10、15、20、25、30 帧/秒。切档时保留原取流连接，浏览器绘制最新一帧。这个设置不写入设备配置，网页状态和相机帧协议的其他客户端可继续使用现有接口。
 
 接收板从 dev.15 起在已启用接收时增加 `camera_display` 对象，字段与 USB `camera.display.status` 一致。 [接收与刷屏状态](camera-v1.md#esp32-屏幕接收)
 

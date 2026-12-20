@@ -73,6 +73,20 @@ std::string EspHardware::loadState() {
   return preferences_.getString("state", "").c_str();
 }
 
+#ifdef AI_MAKER_UNIFIED_BOARD
+bool EspHardware::loadVoiceAssistant(std::string& settings) {
+  if (!storage_ready_) return false;
+  settings = preferences_.getString("voice_assistant", "").c_str();
+  return settings.size() <= kMaxVoiceSettingsBytes;
+}
+
+bool EspHardware::saveVoiceAssistant(const std::string& settings) {
+  if (!storage_ready_ || settings.size() > kMaxVoiceSettingsBytes) return false;
+  if (settings.empty()) return !preferences_.isKey("voice_assistant") || preferences_.remove("voice_assistant");
+  return preferences_.putString("voice_assistant", settings.c_str()) == settings.size();
+}
+#endif
+
 bool EspHardware::loadClock(std::string& settings) {
   if (!storage_ready_) return false;
   if (!preferences_.isKey("clock")) { settings.clear(); return true; }
