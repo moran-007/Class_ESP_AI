@@ -261,7 +261,8 @@ int main() {
         call(preserved, "display.configure", R"({"panel":"st7735s_128x160","sck":18,"mosi":5,"cs":15,"dc":7,"rst":6,"backlight":16,"rotation":1,"invert":false,"brightness":60})")["code"] == "RESOURCE_CONFLICT",
         "lazy saved and temporary peripheral claims cannot take the system indicator GPIO");
   check(collision.servo_writes == 0 && !collision.display_active && collision.state == student_state &&
+        collision.digital[18] == 1 &&
         call(preserved, "device.status")["data"]["display"]["claimed"] == false,
-        "rejected requests preserve saved definitions and do not publish ownership or drive outputs");
+        "rejected requests preserve saved definitions, indicator level and peripheral ownership");
   std::cout << "Wireless indicator: strict config, persistence, RGB/GPIO lifecycle, resource arbitration and program preflight passed\n";
 }
