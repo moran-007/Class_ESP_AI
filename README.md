@@ -1,6 +1,6 @@
 # 统一分布式控制：同BIN、软件角色、双向请求与事件
 
-`codex/multidevice-integrated` 汇集分布式控制、CAM 联动、无线多设备和电脑视觉巡检。 [整合与验证记录](docs/verification.md#multidevice-integration)
+`codex/multidevice-integrated` 汇集分布式控制、CAM 联动、无线多设备和电脑视觉巡检。 [整合与验证记录](docs/verification.md#multidevice-integration) · [历史分支与恢复命令](docs/分支归档.md)
 
 [单板离线硬件测试](离线硬件测试/README.md)包含 50 个可保存、重启和逐项验证的样例。
 
