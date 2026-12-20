@@ -13,6 +13,8 @@
 
 回报公共字段为 `enabled/active/state/error/physical_verified`。启用时另含 `url/protocol/button_pin/record_seconds/audio`，直连模式附公开的 `direct` 参数。回报中 `physical_verified=false`，对应驱动状态与 API 回报。凭据供板端发起 HTTPS 请求使用。 [网络报文](voice-gateway-v1.md#esp32-脱机语音助手)
 
+关闭控制会话或租约到期后，助手会检查按键与 I²S 引脚。如果清理失败的外设仍持有相关引脚，助手保持 `active=false` 并报告 `error="RESOURCE_CONFLICT"`，等待资源可用。
+
 <!-- sd-media-root:usb:begin -->
 ## SD 测试文件扩展（本次未发布）
 

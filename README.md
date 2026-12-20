@@ -1,5 +1,7 @@
 # 统一分布式控制：同BIN、软件角色、双向请求与事件
 
+`codex/multidevice-integrated` 汇集分布式控制、CAM 联动、无线多设备和电脑视觉巡检。 [整合与验证记录](docs/verification.md#multidevice-integration)
+
 [单板离线硬件测试](离线硬件测试/README.md)包含 50 个可保存、重启和逐项验证的样例。
 
 本分支源码 SDK **0.18.0+distributed.2** 包含十二个实验室、图像/手势预训练模型和 22 个 AI 示例。在本分支目录运行 `python 安装SDK.py`，再运行 `python 启动AI课堂.py`。 [本分支安装与使用](docs/AI实验室分支使用说明.md)。
@@ -8,7 +10,7 @@
 
 N16R8 通用固件源码 `0.12.0-dev.21` 新增脱机语音助手，可由 ESP32 经 Wi-Fi 直接问答、显示和播报。 [接线与使用](docs/ESP32脱机语音助手.md) · [0.12.0-dev.20 预发布](https://github.com/moran-007/Class_ESP_AI/releases/tag/firmware-0.12.0-dev.20)
 
-已接入主分支会话引脚规则：set只声明本次使用，configure显式保存，历史定义不提前锁GPIO。两个子分支的范围、兼容和验证见[主分支引脚规则同步](docs/主分支引脚规则同步.md)，新[48示例](examples/portable/48_session_pins.py)默认不连接设备。
+`set` 声明本次会话使用的引脚，`configure` 显式保存。历史配置在初始化对应外设时才申请 GPIO。 [引脚规则复核](docs/引脚规则同步复核.md) · [48 号例程](examples/portable/48_session_pins.py)
 
 新增[教学全功能对标](docs/教学功能对标与测试.md)、[45只读检查](examples/portable/45_teaching_status_check.py)、[46音频手测](examples/portable/46_teaching_audio_check.py)、[47引脚手测](examples/portable/47_teaching_pin_check.py)和[简易课程规划](docs/简易课程规划.md)。音频/引脚文件默认仅说明，填实际接线后显式运行。
 
@@ -20,7 +22,7 @@ N16R8 通用固件源码 `0.12.0-dev.21` 新增脱机语音助手，可由 ESP32
 
 旧多设备开发分支的 **SDK 0.12.0.dev5 / 固件 0.11.0-dev.6**，增加[持续互通指示灯](examples/portable/41_wireless_indicator.py)，支持两块同款 S3 的 ESP-NOW 或路由器局域网 UDP 主从实验。可用 `从机.pages.show/text` 切换已有页面、更新文字，或 `从机.display.text` 直接绘字，见[无线屏幕示例](examples/portable/40_wireless_screen.py)。当前LAN使用v2，两板须同步升级；ESP-NOW保留v1。保留 `NOW`、`ip1`～`ip16`、`配对码`、`配对` 和 `从机(编号)` 简写；编号只预留未来配置，现固件一次仍只控制一个从机。见[测试入口](tests/wireless/README.md)和[完整步骤](docs/多设备无线主从测试.md)。原教学内容保存在 `main` 提交 `3e239f3`（SDK 0.11.0 / 固件 0.10.0）；公开下载不包含本分支的新通信能力，实物结果与软件回执分别记录。
 
-[AI页面/音频/板端计时与网络时钟联动示例](examples/portable/28_ai_pages_clock.py)、`robot.restore_defaults()` 与此前教学接口继续保留，见[开发指南](docs/开发指南.md)和[本地恢复](docs/教学固件本地恢复.md)。在本分支目录用 `python -m pip install -e "./sdk/python[drawing]"` 安装开发源码；主从固件分别编译，配置后手动复位，SDK 不会自动刷板。
+[AI 页面、音频与计时示例](examples/portable/28_ai_pages_clock.py)及 `robot.restore_defaults()` 继续可用。多设备统一固件构建后，使用 USB 命令为各板配置无线角色。 [开发指南](docs/开发指南.md) · [无线角色配置](docs/分布式控制.md#最短配置与角色切换) · [本地恢复](docs/教学固件本地恢复.md)
 
 开发时先在本工作目录创建独立环境 `python -m venv .venv`，再用 `.venv/Scripts/python.exe -m pip install -e "./sdk/python[drawing]"` 安装，避免改变教学 `main` 使用的 Python 环境。
 

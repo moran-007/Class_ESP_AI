@@ -15,6 +15,7 @@ recording_playback.wav
 recording.pcm
 /config/ai.local.json
 /tests/ai/ai.local.json
+/tests/modules/pc_vision_screen/hardware_defaults.py
 /AI_Maker_Training/
 /AI_Maker_Examples/
 /classroom_model.npz

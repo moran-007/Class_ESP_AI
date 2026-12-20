@@ -1,5 +1,9 @@
 # V0.3 使用入口
 
+## 电脑摄像头和图片识别的屏幕巡检
+
+7 针 ST7789 支持单独检查手势文字、手势图卡、图片分类文字及原图。先按真实 GPIO 和串口修改巡检的个人配置，再选择预览或写屏。 [独立巡检说明](../modules/pc_vision_screen/README.md)
+
 ## SD 文件与媒体显示测试（当前 PCB）
 
 [06_sd_media.py](06_sd_media.py)需要同时安装本轮源码SDK和声明 `sd_files=true` 的教学固件；上一轮仅有 `sd_probe` 的版本仍不支持文件写入。按参考PCB默认4位SDMMC：CLK1/CMD8/D0=13/D1=2/D2=9/D3=12/CD5，20MHz；TFT为SCLK10/MOSI11/RST7/DC21/CS14/BL6，ST7789 240×320、rotation1。参数以文件开头实际IO为准，完整表见 [当前接线](../../docs/SD卡测试与接线.md)。

@@ -6,6 +6,8 @@
 
 目录采用「功能类别 → 接口、类或专题」的组织方式。 [Python 标准库参考目录](https://docs.python.org/zh-cn/3/library/index.html)
 
+电脑摄像头和静态图片的 USB 屏幕巡检组合使用现有 `Vision` 模型资源、`Robot.display` 和会话映射，脚本需要屏幕板声明 `session_pin_claims`。 [巡检参数与接线](../tests/modules/pc_vision_screen/README.md)
+
 ## 分类目录
 
 - [概述与调用约定](#概述与调用约定)
@@ -1058,6 +1060,8 @@ with BoardCameraFeed("192.168.3.132") as camera, BoardVision(mode="color") as vi
 查询与配置返回 `enabled`、`active`、`state`、`error`、`physical_verified=False`。启用后另含 `url`、`protocol`、`button_pin`、`record_seconds`、`audio`，直连模式附 `direct` 的公开参数。相关回报用于诊断，屏幕和扬声器效果以实物观察为准。可手动关闭 USB 控制会话让助手恢复。
 
 参数非法抛出 `ValueError`，固件缺少新能力或只读会话尝试写入时抛出 `UnsupportedCapability`。固件拒绝配置时通过 `DeviceError.code` 读错误码，例如 `RESOURCE_CONFLICT` 对应屏幕配置、GPIO 资源或已选无线模式，`STORAGE_ERROR` 对应保存故障。运行错误通过状态字段查询。 [状态、网络和兼容示例](ESP32脱机语音助手.md#运行状态与排查) · [USB 操作](../protocols/usb-v1.md#脱机语音助手)
+
+控制会话结束后，若助手的按键或 I²S 引脚仍被占用，`standalone_status()` 返回 `active=false` 和 `error="RESOURCE_CONFLICT"`。完成外设清理后可恢复助手。
 
 ## 公共数据类型与异常
 

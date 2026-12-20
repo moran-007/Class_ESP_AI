@@ -88,13 +88,24 @@ class DistributedHardware : public FakeHardware {
 class WifiSwitchHardware : public DistributedHardware {
  public:
   bool wifi_available = false;
-  int wifi_loads = 0, wifi_starts = 0;
+  int wifi_loads = 0, wifi_starts = 0, clock_loads = 0;
+  ai_maker::ClockSpec applied_clock;
   bool wifiAvailable() const override { return wifi_available; }
   bool loadWifi(std::string& value) override {
     ++wifi_loads; value = R"({"ssid":"classroom","password":"classroom-secret"})"; return true;
   }
   bool startWifi(const std::string& ssid, const std::string& password) override {
     ++wifi_starts; return ssid == "classroom" && password == "classroom-secret";
+  }
+  bool clockAvailable() const override { return wifi_available; }
+  bool loadClock(std::string& value) override {
+    ++clock_loads;
+    value = R"({"schema_version":1,"enabled":true,"timezone_minutes":480,"server":"time.example"})";
+    return true;
+  }
+  bool applyClock(const ai_maker::ClockSpec& spec) override {
+    applied_clock = spec;
+    return true;
   }
   bool applyWirelessProfile(const std::string& value, std::string& error) override {
     if (!DistributedHardware::applyWirelessProfile(value, error)) return false;
@@ -186,10 +197,12 @@ void roleTests() {
     check(!ai_maker::wirelessAllowedOperation(op), "local wireless controls never enter remote allowlist");
   WifiSwitchHardware wifi; wifi.stored = pairing; wifi.role = "master";
   ai_maker::DeviceCore reconnect(wifi); reconnect.begin();
-  check(wifi.wifi_loads == 0, "ESP-NOW startup does not load station credentials");
+  check(wifi.wifi_loads == 0 && wifi.clock_loads == 0, "ESP-NOW startup skips station credentials and NTP");
   call(reconnect, "session.open"); call(reconnect, "maintenance.enter");
   check(call(reconnect, "wireless.role.set", R"({"role":"off"})")["data"]["applied"] == true &&
         wifi.wifi_loads == 1, "leaving ESP-NOW reloads saved station credentials");
+  check(wifi.clock_loads == 1 && wifi.applied_clock.enabled && wifi.applied_clock.server == "time.example" &&
+        wifi.applied_clock.timezone_minutes == 480, "leaving ESP-NOW restores the saved clock configuration");
   reconnect.tick(1);
   check(wifi.wifi_starts == 1, "station reconnect starts on next tick without MCU restart");
 }

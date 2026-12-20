@@ -119,11 +119,11 @@ COM4 在 `ready` 后短按 BOOT 即可提问。可基于状态写自己的测试
 | --- | --- |
 | `disabled` | 用 `--enable` 保存配置 |
 | `paused` | 结束仍在使用板子的 USB 控制会话 |
-| `waiting_wifi` | 检查已保存的 Wi-Fi、路由和板端地址 |
+| `waiting_wifi` | 检查已保存的 Wi-Fi、路由和板端地址。切出 ESP-NOW 后会重新加载配网与校时 |
 | `waiting_clock` | 检查网络时间服务器是否可达。用 `robot.ai.standalone_status()` 看助手是否进入 `ready`。已开启独立时钟功能时，也可查询 `robot.clock.status()` |
 | `ready`、`recording` | 等到就绪后按键并说话。若状态未切换，核对按钮 GPIO 和共地 |
 | `waiting_reply`、`playing` | 分别表示等待服务端结果和正在播报 |
-| `error` | 读取 `error`。`RESOURCE_CONFLICT` 时检查屏幕保存和 GPIO 占用，`GATEWAY_CREDENTIALS` 时检查出错服务的密钥，`GATEWAY_PROTOCOL` 时核对接口路径、返回 JSON 或音频格式，`GATEWAY_NETWORK` 与 `GATEWAY_TIMEOUT` 时检查 DNS、路由、证书和服务延迟 |
+| `error` | 读取 `error`。`RESOURCE_CONFLICT` 时检查已保存的屏幕和当前 GPIO 占用，包括 USB 结束后仍待清理的 SD 资源。`GATEWAY_CREDENTIALS` 时检查服务密钥，`GATEWAY_PROTOCOL` 时核对接口路径、返回 JSON 或音频格式，`GATEWAY_NETWORK` 与 `GATEWAY_TIMEOUT` 时检查 DNS、路由、证书和服务延迟 |
 
 语音按 16 kHz、单声道、16 位小端 PCM 录制与播放。网关模式每轮提交一次任务，轮询完成后下载完整语音。直连模式依次转写、问答、合成。屏幕展示可容纳的识别文字及回答开头，字符使用固件 GB2312 字体。已取得文字回复但音频合成或下载失败时，屏幕仍显示回复并提示未播报。 [数据格式及端点限制](../protocols/voice-gateway-v1.md#esp32-脱机语音助手)
 

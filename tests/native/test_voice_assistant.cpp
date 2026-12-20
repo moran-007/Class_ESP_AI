@@ -13,7 +13,7 @@ class VoiceHardware : public FakeHardware {
  public:
   std::string settings, last_text;
   bool clock_enabled = false, clock_valid = false;
-  bool connected = true, network_waiting = false, save_voice = true;
+  bool connected = true, network_waiting = false, save_voice = true, sd_cleanup_ok = true;
   unsigned submissions = 0, cancellations = 0;
   VoiceGatewayResult result;
 
@@ -68,6 +68,14 @@ class VoiceHardware : public FakeHardware {
     network_waiting = false;
     result = {};
   }
+  bool sdAvailable() const override { return true; }
+  SdSnapshot probeSd(const SdSpec&) override {
+    SdSnapshot snapshot;
+    snapshot.tested = true;
+    snapshot.cleanup_ok = sd_cleanup_ok;
+    return snapshot;
+  }
+  bool releaseSd() override { return sd_cleanup_ok; }
   bool textDisplay(int x, int y, const std::string& text, uint16_t color) override {
     last_text = text;
     return FakeHardware::textDisplay(x, y, text, color);
@@ -109,6 +117,38 @@ std::string state(DeviceCore& core, uint32_t now) {
 void press(VoiceHardware& hw, DeviceCore& core, uint32_t now) {
   hw.digital[2] = 1; core.tick(now); core.tick(now + 40);
   hw.digital[2] = 0; core.tick(now + 80); core.tick(now + 120);
+}
+
+void voice_waits_for_sd_cleanup(int conflicting_pin, bool expire_lease) {
+  VoiceHardware hw;
+  hw.state = kDisplayState;
+  hw.clock_valid = true;
+  DeviceCore core(hw);
+  core.begin();
+  assert(call(core, 1, "session.open")["ok"] == true);
+  assert(call(core, 2, "voice.assistant.configure", kSettings)["ok"] == true);
+  hw.sd_cleanup_ok = false;
+  JsonDocument sd;
+  assert(!deserializeJson(sd, R"({"clk":1,"cmd":8,"d0":13,"d1":2,"d2":9,"d3":12,"cd":-1,"frequency_khz":20000})"));
+  sd["d1"] = conflicting_pin;
+  std::string arguments;
+  serializeJson(sd, arguments);
+  assert(call(core, 3, "sd.probe", arguments.c_str())["data"]["pins_claimed"] == true);
+
+  if (!expire_lease) assert(call(core, 4, "session.close")["code"] == "HARDWARE_ERROR");
+  const uint32_t now = 5 + (expire_lease ? kLeaseMs : 0);
+  core.tick(now);
+  const auto status = call(core, now, "voice.assistant.status", "{}", false);
+  const auto voice = status["data"].as<JsonObjectConst>();
+  assert(voice["active"] == false && voice["error"] == "RESOURCE_CONFLICT");
+  assert(!hw.display_active && hw.modes[2] == PinMode::Unset && hw.audio_capture_starts == 0);
+  assert(call(core, now, "sd.status", "{}", false)["data"]["pins_claimed"] == true);
+
+  hw.sd_cleanup_ok = true;
+  assert(call(core, now + 1, "session.open")["ok"] == true);
+  assert(call(core, now + 2, "session.close")["ok"] == true);
+  core.tick(now + 1100);
+  assert(state(core, now + 1101) == "ready" && hw.modes[2] == PinMode::InputPullup);
 }
 
 }  // namespace
@@ -204,5 +244,7 @@ int main() {
   assert(state(booted_core, 21) == "ready" && rebooted.modes[0] == PinMode::InputPullup);
   assert(rebooted.audio_capture_starts == 0);
 
+  voice_waits_for_sd_cleanup(2, false);
+  voice_waits_for_sd_cleanup(42, true);
   std::cout << "Standalone voice board flow passed\n";
 }

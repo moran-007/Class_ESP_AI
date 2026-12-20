@@ -282,20 +282,23 @@ void DeviceCore::dispatchWireless(const std::string& op, JsonObjectConst args, J
       return reject(response, "WIRELESS_NOT_READY", "Set an explicit wireless role before applying a legacy profile");
     const bool wifi_available = hardware_.wifiAvailable();
     std::string error;
-    if (!hardware_.applyWirelessProfile(stored, error)) {
+    const bool applied = hardware_.applyWirelessProfile(stored, error);
+    const bool station_available = hardware_.wifiAvailable();
+    if (wifi_available != station_available) {
+      wifi_saved_ = {}; wifi_candidate_ = {}; wifi_ip_.clear();
+      wifi_connecting_ = wifi_retry_ = false;
+      wifi_state_ = "unconfigured"; wifi_provisioning_ = "idle"; wifi_error_ = "";
+      if (station_available) {
+        loadWifi();
+        loadClock();
+      }
+    }
+    if (!applied) {
       reject(response, "HARDWARE_ERROR", changing ? "Wireless role saved; applying failed, check wireless.status and retry wireless.apply" :
              "Applying saved wireless profile failed; check wireless.status");
       response["data"]["saved"] = true; response["data"]["applied"] = false;
       response["data"]["reboot_required"] = false; response["data"]["role"] = profile.role;
       return;
-    }
-    // ESP-NOW startup deliberately skips Wi-Fi credentials. Reload them when
-    // hot applying a profile makes normal station Wi-Fi available again.
-    if (!wifi_available && hardware_.wifiAvailable()) {
-      wifi_saved_ = {}; wifi_candidate_ = {}; wifi_ip_.clear();
-      wifi_connecting_ = wifi_retry_ = false;
-      wifi_state_ = "unconfigured"; wifi_provisioning_ = "idle"; wifi_error_ = "";
-      loadWifi();
     }
     if (changing) response["data"]["saved"] = true;
     response["data"]["applied"] = true; response["data"]["reboot_required"] = false;

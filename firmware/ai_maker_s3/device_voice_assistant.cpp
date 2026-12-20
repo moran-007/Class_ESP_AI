@@ -350,7 +350,9 @@ void DeviceCore::stopVoiceAssistant() {
 bool DeviceCore::startVoiceAssistant(uint32_t now_ms) {
   if (*voice_error_ && static_cast<uint32_t>(now_ms - voice_retry_ms_) < kHardwareRetryMs) return false;
   voice_retry_ms_ = now_ms;
-  if (!voicePinsAvailable(voice_config_)) {
+  const auto pins = voicePins(voice_config_);
+  if (!voicePinsAvailable(voice_config_) ||
+      std::any_of(pins.begin(), pins.end(), [this](int pin) { return pin > 0 && !pinOwner(pin).empty(); })) {
     voice_error_ = "RESOURCE_CONFLICT";
     return false;
   }
