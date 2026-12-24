@@ -127,6 +127,10 @@ int main() {
   check(remoteCall(master, "device.restore_defaults")["code"] == "UNSUPPORTED_OPERATION" && master_hw.sends == 0,
         "destructive remote operation not forwarded");
   check(remoteCall(master, "wireless.request")["code"] == "UNSUPPORTED_OPERATION", "no recursive forwarding");
+  check(remoteCall(master, "gpio.setup", R"({"pin":12,"mode":"pwm","frequency_hz":25000})")["code"] ==
+        "UNSUPPORTED_CAPABILITY", "wireless gateway preserves the default PWM setup contract");
+  check(remoteCall(master, "pwm.write", R"({"pin":12,"duty":30.5})")["code"] ==
+        "UNSUPPORTED_CAPABILITY", "wireless gateway rejects fractional duty before forwarding");
   check(remoteCall(master, "device.info")["data"]["response"]["data"]["boot_id"] == "native-test-boot",
         "remote identity comes from remote core");
   check(remoteCall(master, "session.open")["data"]["response"]["ok"] == true, "remote session opens");

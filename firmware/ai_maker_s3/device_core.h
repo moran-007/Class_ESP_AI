@@ -14,6 +14,7 @@
 #include "camera_display.h"
 #include "web_dashboard.h"
 #include "voice_assistant_types.h"
+#include "peripheral_types.h"
 
 namespace ai_maker {
 
@@ -22,12 +23,21 @@ constexpr uint32_t kLeaseMs = 6000;
 constexpr size_t kMaxLine = 4096;
 constexpr size_t kMaxStateBytes = 4096;
 constexpr size_t kMaxServos = 4;
+constexpr int kDefaultPwmHz = 1000;
+constexpr int kServoPwmHz = 50;
+constexpr int kLegacyPwmResolution = 14;
+constexpr size_t kBacklightPwmChannel = 3;
 #ifndef AI_MAKER_RGB_PIN
 #define AI_MAKER_RGB_PIN 48
 #endif
 constexpr int kBuiltinRgbPin = AI_MAKER_RGB_PIN;
 static_assert(kBuiltinRgbPin == 38 || kBuiltinRgbPin == 48, "Select a verified RGB board variant");
-enum class PinMode { Unset, Input, InputPullup, InputPulldown, Output, Pwm };
+enum class PinMode { Unset, Input, InputPullup, InputPulldown, Output, Pwm, OutputOpenDrain };
+
+struct PwmTiming {
+  int frequency_hz = 0;
+  int resolution_bits = 0;
+};
 
 struct ServoSpec {
   std::string name;
@@ -74,13 +84,24 @@ class Hardware {
   virtual std::string loadPageSlot(int) { return ""; }
   virtual bool savePageSlot(int, const std::string&) { return false; }
   virtual bool erasePageSlot(int) { return false; }
-  virtual bool configurePin(int pin, PinMode mode) = 0;
+  virtual bool configurePin(int pin, PinMode mode, int initial = 0) = 0;
   virtual void releasePin(int pin) = 0;
   virtual bool writeDigital(int pin, int value) = 0;
   virtual int readDigital(int pin) = 0;
+  virtual int measureEcho(int trigger_pin, int echo_pin, int timeout_us) = 0;
   virtual int readAdc(int pin) = 0;
-  virtual bool writePwm(int pin, int duty) = 0;
+  virtual bool configurePwm(int pin, int frequency_hz, PwmTiming& timing) = 0;
+  virtual bool writePwm(int pin, double duty, int resolution_bits) = 0;
+  virtual int backlightChannelPwmPin() const = 0;
   virtual bool writeServo(int pin, int pulse_us) = 0;
+  virtual bool peripheralsAvailable() const { return false; }
+  virtual bool startPeripheral(PeripheralKind, const PeripheralSpec&) { return false; }
+  virtual bool stopPeripheral(PeripheralKind, const PeripheralSpec&) { return false; }
+  virtual TransferResult transferPeripheral(PeripheralKind, const PeripheralSpec&, const PeripheralTransfer&, std::string&) {
+    return TransferResult::Failed;
+  }
+  virtual bool readEncoder(int&) { return false; }
+  virtual bool clearEncoder() { return false; }
   virtual bool writeLed(int, int, int) { return false; }
   virtual bool beginDisplay(const DisplaySpec&) { return false; }
   virtual bool fillDisplay(uint16_t) { return false; }
@@ -203,6 +224,18 @@ class DeviceCore {
   Hardware& hardware_;
   std::array<PinMode, 49> modes_{};
   std::array<int, 49> values_{};
+  struct PwmState {
+    int requested_hz = 0;
+    PwmTiming timing;
+    double duty = 0;
+  };
+  std::array<PwmState, 49> pwm_{};
+  struct PeripheralState {
+    PeripheralSpec spec;
+    bool claimed = false;
+    bool ready = false;
+  };
+  std::array<PeripheralState, kPeripheralCount> peripherals_{};
   std::array<ServoSpec, kMaxServos> servos_{};
   size_t servo_count_ = 0;
   // Persistent definitions are separate from the devices claimed by this run.
@@ -337,6 +370,15 @@ class DeviceCore {
   bool applyEffectiveClock(const ClockSpec& spec);
 
   void dispatch(JsonObjectConst request, JsonDocument& response, uint32_t now_ms);
+  void dispatchUltrasonic(JsonObjectConst args, JsonDocument& response);
+  void writePeripheralCapabilities(JsonObject target) const;
+  const char* peripheralForPin(int pin) const;
+  bool dispatchPeripheral(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  bool releasePeripheral(PeripheralKind kind);
+  bool releasePeripherals();
+  void writePwm(int pin, JsonObjectConst args, JsonDocument& response);
+  bool pwmFrequencyAvailable(int pin, int frequency_hz) const;
+  void releaseGpio(int pin);
   void dispatchRestore(JsonObjectConst args, JsonDocument& response);
   bool stopOutputs();
   ServoSpec* findServo(const std::string& name);

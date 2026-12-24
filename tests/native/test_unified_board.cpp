@@ -192,6 +192,22 @@ int main() {
       ai_maker::kCameraQvgaHeight, ai_maker::CameraFormat::Rgb565, 0x2145};
   assert(ai_maker::reduceCameraPreview(in_place, full.data()));
   for (size_t i = 0; i < small.size(); ++i) assert(small[i] == full[i]);
+  UnifiedHardware bus_hardware;
+  ai_maker::DeviceCore bus(bus_hardware);
+  bus.begin();
+  assert(call(bus, 0, "session.open")["ok"] == true);
+  constexpr auto i2c = R"({"sda":4,"scl":5,"frequency":100000})";
+  constexpr auto cam = R"({"profile":"n16r8-cam"})";
+  assert(call(bus, 1, "i2c.setup", i2c)["ok"] == true);
+  bus_hardware.peripheral_stop_ok = false;
+  assert(call(bus, 2, "maintenance.enter")["code"] == "HARDWARE_ERROR");
+  assert(call(bus, 3, "camera.config.set", cam)["code"] == "RESOURCE_CONFLICT");
+  bus_hardware.peripheral_stop_ok = true;
+  assert(call(bus, 4, "i2c.release")["ok"] == true);
+  assert(call(bus, 5, "camera.config.set", cam)["ok"] == true);
+  assert(call(bus, 6, "maintenance.exit")["ok"] == true);
+  assert(call(bus, 7, "i2c.setup", i2c)["code"] == "RESOURCE_CONFLICT");
+
   UnifiedHardware hardware;
   ai_maker::DeviceCore core(hardware);
   core.begin();

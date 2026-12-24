@@ -82,7 +82,8 @@ bool DeviceCore::wirelessIndicatorPin(int pin) const {
 
 bool DeviceCore::wirelessIndicatorConflict(const WirelessIndicatorSpec& spec) const {
   if (spec.mode != WirelessIndicatorSpec::Mode::Gpio) return false;
-  if (servoForPin(spec.pin) || audioPin(spec.pin) || sdPin(spec.pin) || modes_[spec.pin] != PinMode::Unset) return true;
+  if (servoForPin(spec.pin) || audioPin(spec.pin) || sdPin(spec.pin) ||
+      modes_[spec.pin] != PinMode::Unset || peripheralForPin(spec.pin)) return true;
   if (!display_.enabled) return false;
   for (int pin : {display_.sck, display_.mosi, display_.cs, display_.dc, display_.rst, display_.backlight})
     if (pin == spec.pin) return true;
@@ -370,6 +371,8 @@ void DeviceCore::dispatchWireless(const std::string& op, JsonObjectConst args, J
   const auto remote_op = request["op"].as<std::string>();
   if (!wirelessAllowedOperation(remote_op))
     return reject(response, "UNSUPPORTED_OPERATION", "Wireless permits identity, session, LED, GPIO/ADC/PWM and runtime screen/page commands only");
+  if (wirelessRequestsLocalIoExtension(remote_op, request["args"].as<JsonObjectConst>()))
+    return reject(response, "UNSUPPORTED_CAPABILITY", "Extended GPIO and PWM parameters require local USB");
   if (remote_op == "adc.read" && request["args"]["pin"].is<int>() &&
       (request["args"]["pin"].as<int>() < 1 || request["args"]["pin"].as<int>() > 10))
     return reject(response, "UNSUPPORTED_CAPABILITY", "Wireless v1 ADC is limited to ADC1 GPIO1..10");

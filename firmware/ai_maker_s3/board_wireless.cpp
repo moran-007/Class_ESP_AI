@@ -37,7 +37,8 @@ bool allowedRequest(const std::string& input, std::string& operation) {
       deserializeJson(document, input, DeserializationOption::NestingLimit(24)) ||
       !document["op"].is<const char*>()) return false;
   operation = document["op"].as<std::string>();
-  return wirelessAllowedOperation(operation);
+  return wirelessAllowedOperation(operation) &&
+         !wirelessRequestsLocalIoExtension(operation, document["args"].as<JsonObjectConst>());
 }
 }
 

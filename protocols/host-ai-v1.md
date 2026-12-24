@@ -1,5 +1,11 @@
 # Host AI contracts v1
 
+## 局域网 CAM 与视觉反馈（本地扩展）
+
+`read_camera_frame` 向显式局域网 IPv4 上的 CAM 发送 `GET /frame?format=jpeg`。接受 HTTP 200 和 `image/jpeg`，以 `Content-Length` 读取最多 160 KiB。要求唯一的 `X-Camera-Format: jpeg`，以及宽、高、帧编号、传感器、CRC32、帧龄头 `X-Camera-Width/Height/Frame/Sensor/Crc32/Age-Ms`。宽高须为 320×240，帧编号为正整数。校验 CRC32 和 JPEG 后返回 `Frame(rgb24)`。来源含 CAM 地址和端口，时间戳以本地请求开始时间减去设备报告的帧龄计算，使读取耗时计入新鲜度判断。
+
+`VisionGate` 根据 `Frame` 和 `Vision.image` 的同一来源、ID 与时间戳判断连续证据。需两或三张不同的新鲜帧、识别结果 `accepted=True`、`static=False`、类别在显式映射中。返回映射值或 `None`。同一来源最多记录 1024 个 ID，达到预算后可显式 `reset()` 或切换来源。它不拥有 USB 会话或动作执行器。
+
 These are Python host contracts added in SDK 0.13.0, not new ESP32 USB commands.
 The existing USB JSONL protocol, heartbeat, lease, audio PCM and firmware 0.11.0
 remain unchanged. No inference model is uploaded to the board by these APIs.

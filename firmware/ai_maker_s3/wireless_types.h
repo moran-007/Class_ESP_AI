@@ -13,4 +13,5 @@ struct WirelessProfile {
 // Legacy paired records remain readable but inactive until role is explicit.
 bool parseWirelessProfile(JsonObjectConst object, WirelessProfile& profile, std::string& error);
 bool wirelessAllowedOperation(const std::string& operation);
+bool wirelessRequestsLocalIoExtension(const std::string& operation, JsonObjectConst args);
 }  // namespace ai_maker

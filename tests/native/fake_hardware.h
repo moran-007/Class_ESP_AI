@@ -27,9 +27,15 @@ class FakeHardware : public ai_maker::Hardware {
   size_t digital_writes = 0;
   size_t led_writes = 0;
   int adc_value = 1234;
+  int echo_us = 5800;
+  int encoder_count = 0;
+  bool peripheral_start_ok = true, peripheral_stop_ok = true;
+  std::string uart_buffer;
+  size_t echo_measurements = 0;
   std::array<int, 3> led{};
   std::array<int, 49> digital{};
-  std::array<int, 49> pwm{};
+  std::array<double, 49> pwm{};
+  std::array<int, 4> pwm_pins{{-1, -1, -1, -1}};
   std::array<int, 49> pulse{};
   std::array<ai_maker::PinMode, 49> modes{};
   bool display_active = false;
@@ -64,15 +70,18 @@ class FakeHardware : public ai_maker::Hardware {
     if (!page_erase_ok) return false;
     page_slots.at(slot).clear(); return true;
   }
-  bool configurePin(int pin, ai_maker::PinMode mode) override {
+  bool configurePin(int pin, ai_maker::PinMode mode, int initial) override {
     if (!output_ok) return false;
     modes[pin] = mode;
+    if (mode == ai_maker::PinMode::Output || mode == ai_maker::PinMode::OutputOpenDrain) digital[pin] = initial;
     return true;
   }
   void releasePin(int pin) override {
     ++releases;
     modes[pin] = ai_maker::PinMode::Unset;
-    digital[pin] = pwm[pin] = pulse[pin] = 0;
+    for (int& assigned : pwm_pins) if (assigned == pin) assigned = -1;
+    digital[pin] = pulse[pin] = 0;
+    pwm[pin] = 0;
   }
   bool writeDigital(int pin, int value) override {
     ++digital_writes;
@@ -81,8 +90,28 @@ class FakeHardware : public ai_maker::Hardware {
     return true;
   }
   int readDigital(int pin) override { return digital[pin]; }
+  int measureEcho(int trigger_pin, int echo_pin, int timeout_us) override {
+    ++echo_measurements;
+    if (modes[trigger_pin] != ai_maker::PinMode::Output || digital[trigger_pin] != 0 ||
+        modes[echo_pin] != ai_maker::PinMode::InputPulldown) return -1;
+    return echo_us <= timeout_us ? echo_us : 0;
+  }
   int readAdc(int) override { return adc_value; }
-  bool writePwm(int pin, int duty) override {
+  bool configurePwm(int pin, int frequency_hz, ai_maker::PwmTiming& timing) override {
+    if (!output_ok) return false;
+    for (int& assigned : pwm_pins) {
+      if (assigned >= 0) continue;
+      assigned = pin;
+      modes[pin] = ai_maker::PinMode::Pwm;
+      int bits = ai_maker::kLegacyPwmResolution;
+      while (frequency_hz * (1 << bits) > 40000000) --bits;
+      timing = {frequency_hz, bits};
+      return true;
+    }
+    return false;
+  }
+  int backlightChannelPwmPin() const override { return pwm_pins[ai_maker::kBacklightPwmChannel]; }
+  bool writePwm(int pin, double duty, int) override {
     if (!output_ok) return false;
     pwm[pin] = duty;
     return true;
@@ -93,6 +122,27 @@ class FakeHardware : public ai_maker::Hardware {
     pulse[pin] = pulse_us;
     return true;
   }
+  bool peripheralsAvailable() const override { return true; }
+  bool startPeripheral(ai_maker::PeripheralKind, const ai_maker::PeripheralSpec&) override { return peripheral_start_ok; }
+  bool stopPeripheral(ai_maker::PeripheralKind kind, const ai_maker::PeripheralSpec&) override {
+    if (!peripheral_stop_ok) return false;
+    if (kind == ai_maker::PeripheralKind::Uart) uart_buffer.clear();
+    if (kind == ai_maker::PeripheralKind::Encoder) encoder_count = 0;
+    return true;
+  }
+  ai_maker::TransferResult transferPeripheral(ai_maker::PeripheralKind kind, const ai_maker::PeripheralSpec&,
+      const ai_maker::PeripheralTransfer& transfer, std::string& received) override {
+    if (kind == ai_maker::PeripheralKind::I2c) received.assign(transfer.receive, static_cast<char>(transfer.address));
+    if (kind == ai_maker::PeripheralKind::Spi) received = transfer.transmit;
+    if (kind == ai_maker::PeripheralKind::Uart) {
+      uart_buffer += transfer.transmit;
+      received = uart_buffer.substr(0, transfer.receive);
+      uart_buffer.erase(0, received.size());
+    }
+    return ai_maker::TransferResult::Ok;
+  }
+  bool readEncoder(int& count) override { count = encoder_count; return true; }
+  bool clearEncoder() override { encoder_count = 0; return true; }
   bool writeLed(int red, int green, int blue) override {
     ++led_writes;
     if (!output_ok) return false;

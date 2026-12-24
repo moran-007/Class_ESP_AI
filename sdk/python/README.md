@@ -127,11 +127,11 @@ from ai_robot.turtle import finish
 
 | 入口 | 范围与意义 |
 |---|---|
-| `robot.digital.set(pin, mode="input")` / `setup` | input/input_pullup/input_pulldown/output；不接收pwm模式 |
+| `robot.digital.set(pin, mode="input", pull=..., initial=...)` / `setup` | 支持普通输入、上拉、下拉和数字输出。扩展能力支持开漏和初始输出值。 |
 | `robot.digital.read(pin)` / `write(pin,value)` / `release(pin)` | 数字0/1；写入须先output，输入先选相应输入模式；output读回仍是最后指令值，不是电压测量 |
 | `robot.analog.set(pin)` / `setup` / `read(pin)` | 先配置ADC输入，再读取0～4095原始计数，未校准电压 |
 | `robot.analog.write(pin,value)` | 明确报UnsupportedCapability，当前S3教学板未接入真正DAC模拟电压输出 |
-| `robot.pwm.set(pin)` / `write(pin,duty)` | PWM独立入口，固定1kHz、占空比整数0～100%；不是DAC电压 |
+| `robot.pwm.set(pin, frequency=...)` / `write(pin,duty)` | 默认 1 kHz，带 `pwm_configurable` 能力的固件支持 50 Hz～100 kHz、小数占空比和微秒脉宽。 |
 
 原gpio/adc/pwm接口保留。新固件的list_pins包含digital_input/digital_output/analog_input/analog_output/pwm_output布尔字段及owner。为遵守4096字节JSONL上限，新SDK在支持pin_pagination的固件中自动分批取得这些信息；不支持分页的旧固件仍用旧查询方式。能力可用不等于引脚空闲，必须同时检查reserved和owner。
 

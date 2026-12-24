@@ -1,5 +1,9 @@
 # ESP32-S3 N16R8 CAM 分布式测试
 
+## SDK 单帧与视觉反馈
+
+`read_camera_frame(host, *, port=80, timeout=6.0)` 使用已开启的 CAM 网页读取 320×240 JPEG，并返回带来源、帧号和帧龄的 RGB `Frame`。单帧最多 160 KiB，使用可信局域网。实时预览继续使用现有 `BoardCameraFeed`。可用 `VisionGate` 对连续有效帧做映射后反馈。[读取单帧](../examples/portable/68_camera_feed.py) · [视觉反馈](../examples/portable/70_camera_feedback.py)
+
 通用分布式固件可在同一个 BIN 内选择本板相机预设或外接相机映射，见 [N16R8 通用固件与板载网页](N16R8通用固件与板载网页.md)。本页其余内容记录此前专用 CAM 构建的接线与兼容接口。
 
 分布式固件 `0.12.0-dev.8-cam` 使用 `s3-n16r8-cam-rgb48-v1` 板型，配套本分支 SDK 源码。用于板载 DVP 取图、USB 或 Wi-Fi 电脑预览、脱机网页、GPIO48 通信绿灯和 microSD 只读探测。现有分布式角色、消息和远程文字接口沿用。构建命令为 `./firmware/build.ps1 -Board n16r8-cam`，使用 16MB Flash、8MB OPI PSRAM 与原生 USB。

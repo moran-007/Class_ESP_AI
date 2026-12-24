@@ -182,10 +182,23 @@ void pwm_budget_follows_current_screen_declaration() {
   f.ok("pwm.write", R"({"pin":8,"duty":25})");
   f.error("display.configure", kDisplay, "RESOURCE_CONFLICT");
   require(f.hardware.pwm[8] == 25 && f.owner(16).empty(), "exhausted PWM declaration is atomic");
+  f.ok("gpio.release", R"({"pin":9})");
+  f.error("display.configure", kDisplay, "RESOURCE_CONFLICT");
+  require(f.hardware.pwm[8] == 25 && f.owner(16).empty(), "a hole in PWM allocation does not free the backlight channel");
+  f.ok("gpio.setup", R"({"pin":9,"mode":"pwm","frequency_hz":25000})");
   f.ok("gpio.release", R"({"pin":11})"); f.ok("display.configure", kDisplay);
   require(f.ok("device.info")["data"]["limits"]["pwm_channels"] == 3 && !f.hardware.display_active,
           "explicit not-yet-started backlight reserves its one PWM channel");
   f.error("gpio.setup", R"({"pin":11,"mode":"pwm"})", "RESOURCE_CONFLICT");
+  f.ok("gpio.setup", R"({"pin":10,"mode":"pwm","frequency_hz":100000})");
+  f.ok("display.begin");
+  f.ok("servo.configure", kServo);
+  f.ok("servo.move", R"({"device":"head","angle":60})");
+  f.ok("pwm.write", R"({"pin":9,"duty":30.5})");
+  f.ok("pwm.write", R"({"pin":10,"pulse_us":5})");
+  require(f.hardware.display_active && f.hardware.pulse[14] > 0 && f.hardware.pwm[8] == 25 &&
+          f.hardware.pwm[9] == 30.5 && f.hardware.pwm[10] == 50,
+          "default and two configurable PWM frequencies coexist with display and servo declarations");
 }
 
 void session_end_expiry_and_repeated_open_keep_correct_ownership() {

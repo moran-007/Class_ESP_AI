@@ -1,5 +1,18 @@
 # 可复制到其他电脑的SDK示例
 
+## 基础 I/O、总线与反馈示例
+
+| 文件 | 用途 |
+|---|---|
+| [64_ultrasonic.py](64_ultrasonic.py) | USB 实时测距，需 `ultrasonic` 固件能力。按板修改 TRIG/ECHO，5V 模块的 ECHO 先降至 3.3V 逻辑。 |
+| [65_gpio_modes.py](65_gpio_modes.py) | 选择上拉、下拉、推挽或开漏实验并按注释接线。`initial` 和开漏需要 `gpio_extended_output` 固件能力。 |
+| [66_pwm_frequency.py](66_pwm_frequency.py) | 带限流电阻的外接 LED，演示 25 kHz、小数占空比和 8 μs 脉宽。需 `pwm_configurable` 固件能力。 |
+| [67_peripheral_buses.py](67_peripheral_buses.py) | 三选一测试 I²C、SPI 回环、UART 回环；需对应固件能力与显式 `--run i2c/spi/uart`。 |
+| [68_camera_feed.py](68_camera_feed.py) | 使用已有 CAM 的 HTTP 端点读取局域网 JPEG，显式启用后返回一张 `Frame`。 |
+| [69_two_board_usb.py](69_two_board_usb.py) | 显式选择两个 USB 串口并行亮灯，报告电脑收到回执的时间差。无线见 [多设备联动](../../docs/开发指南.md#05-多设备联动)。 |
+| [70_camera_feedback.py](70_camera_feedback.py) | CAM → 电脑视觉 → 连续帧门控 → 短时 RGB 反馈，默认不联网。 |
+| [71_motor_encoder.py](71_motor_encoder.py) | `--read` 手转读正交编码器，`--motor` 才驱动接至独立驱动器的低压电机。 |
+
 [62 板端音频自检](62_autonomous_hardware_test.py) 将 I²S 提示音的参数保存到 Program。重新上电后由板端播放。 [单板整套测试](../../离线硬件测试/README.md)
 
 ## AI 实验室示例

@@ -2,8 +2,10 @@
 #include "teaching_reset.h"
 #include "recovery_image.h"
 #include <esp_system.h>
+#include <esp32-hal-periman.h>
 #include <soc/soc_caps.h>
 #include <driver/gpio.h>
+#include <driver/ledc.h>
 #include <esp_adc/adc_oneshot.h>
 
 #if !CONFIG_IDF_TARGET_ESP32S3
@@ -139,13 +141,13 @@ bool EspHardware::erasePageSlot(int slot) {
   return !preferences_.isKey(key) || preferences_.remove(key);
 }
 
-bool EspHardware::attach(int pin, bool servo) {
+bool EspHardware::attach(int pin, bool servo, int frequency_hz, int resolution_bits) {
   const int first = servo ? 4 : 0;
   const int end = servo ? 8 : 4;
   for (int channel = first; channel < end; ++channel) if (channels_[channel] == pin) return true;
   for (int channel = first; channel < end; ++channel) {
     if (channels_[channel] != -1) continue;
-    if (!ledcAttachChannel(pin, servo ? 50 : 1000, 14, channel)) return false;
+    if (!ledcAttachChannel(pin, frequency_hz, resolution_bits, channel)) return false;
     channels_[channel] = pin;
     if (!ledcWrite(pin, 0)) { releasePin(pin); return false; }
     return true;
@@ -163,22 +165,45 @@ void EspHardware::releasePin(int pin) {
   pinMode(pin, INPUT);  // Release signal; external servo power stays connected.
 }
 
-bool EspHardware::configurePin(int pin, PinMode mode) {
+bool EspHardware::configurePin(int pin, PinMode mode, int initial) {
+  const auto gpio = static_cast<gpio_num_t>(pin);
+  uint8_t arduino_mode;
   switch (mode) {
-    case PinMode::Input: pinMode(pin, INPUT); return true;
-    case PinMode::InputPullup: pinMode(pin, INPUT_PULLUP); return true;
-    case PinMode::InputPulldown: pinMode(pin, INPUT_PULLDOWN); return true;
+    case PinMode::Input: arduino_mode = INPUT; break;
+    case PinMode::InputPullup: arduino_mode = INPUT_PULLUP; break;
+    case PinMode::InputPulldown: arduino_mode = INPUT_PULLDOWN; break;
     case PinMode::Output:
-      if (gpio_set_level(static_cast<gpio_num_t>(pin), 0) != ESP_OK) return false;
-      pinMode(pin, OUTPUT);
-      return true;
-    case PinMode::Pwm: return attach(pin, false);
+    case PinMode::OutputOpenDrain:
+      // Preload the latch before enabling either kind of digital output.
+      if (gpio_set_level(gpio, initial) != ESP_OK) return false;
+      arduino_mode = mode == PinMode::OutputOpenDrain ? OUTPUT_OPEN_DRAIN : OUTPUT;
+      break;
     default: return false;
   }
+  pinMode(pin, arduino_mode);  // Keeps Arduino's peripheral ownership in sync.
+  gpio_io_config_t config{};
+  return perimanGetPinBus(pin, ESP32_BUS_TYPE_GPIO) != nullptr &&
+         gpio_get_io_config(gpio, &config) == ESP_OK && config.ie &&
+         config.oe == (mode == PinMode::Output || mode == PinMode::OutputOpenDrain) &&
+         config.od == (mode == PinMode::OutputOpenDrain) &&
+         config.pu == (mode == PinMode::InputPullup) && config.pd == (mode == PinMode::InputPulldown);
 }
 
-bool EspHardware::writeDigital(int pin, int value) { digitalWrite(pin, value); return true; }
+bool EspHardware::writeDigital(int pin, int value) {
+  return perimanGetPinBus(pin, ESP32_BUS_TYPE_GPIO) != nullptr &&
+         gpio_set_level(static_cast<gpio_num_t>(pin), value) == ESP_OK;
+}
 int EspHardware::readDigital(int pin) { return digitalRead(pin); }
+int EspHardware::measureEcho(int trigger_pin, int echo_pin, int timeout_us) {
+  // A high line before the trigger cannot be the echo of this measurement.
+  if (readDigital(echo_pin) != LOW) return 0;
+  delayMicroseconds(2);
+  if (!writeDigital(trigger_pin, HIGH)) return -1;
+  delayMicroseconds(10);
+  if (!writeDigital(trigger_pin, LOW)) return -1;
+  const auto echo_us = pulseIn(echo_pin, HIGH, timeout_us);
+  return echo_us <= static_cast<unsigned long>(timeout_us) ? static_cast<int>(echo_us) : 0;
+}
 int EspHardware::readAdc(int pin) {
   adc_unit_t unit;
   adc_channel_t channel;
@@ -198,11 +223,30 @@ int EspHardware::readAdc(int pin) {
   pinMode(pin, INPUT);
   return read && released ? raw : -1;
 }
-bool EspHardware::writePwm(int pin, int duty) {
-  return ledcWrite(pin, static_cast<uint32_t>(duty) * 16383U / 100U);
+bool EspHardware::configurePwm(int pin, int frequency_hz, PwmTiming& timing) {
+  const int bits = ledc_find_suitable_duty_resolution(getXtalFrequencyMhz() * 1000000U, frequency_hz);
+  if (bits == 0 || !attach(pin, false, frequency_hz, bits)) return false;
+  // Arduino's periman LEDC registration stores the timer as its bus channel.
+  const int timer = perimanGetPinBusChannel(pin);
+  if (timer < 0 || timer >= SOC_LEDC_TIMER_NUM) return false;
+  const int actual_hz = ledc_get_freq(LEDC_LOW_SPEED_MODE, static_cast<ledc_timer_t>(timer));
+  if (actual_hz <= 0) return false;
+  timing = {actual_hz, bits};
+  return true;
+}
+bool EspHardware::writePwm(int pin, double duty, int resolution_bits) {
+  if (duty == 100.0 && resolution_bits == SOC_LEDC_TIMER_BIT_WIDTH) {
+    // A full-scale counter value overflows at the S3's maximum resolution.
+    // Drive constant high through the channel's idle level instead.
+    const int channel = perimanGetPinBusNum(pin);
+    return channel >= 0 && channel < SOC_LEDC_CHANNEL_NUM &&
+           ledc_stop(LEDC_LOW_SPEED_MODE, static_cast<ledc_channel_t>(channel), 1) == ESP_OK;
+  }
+  const uint32_t max_duty = (1U << resolution_bits) - 1U;
+  return ledcWrite(pin, static_cast<uint32_t>(duty * max_duty / 100.0));
 }
 bool EspHardware::writeServo(int pin, int pulse_us) {
-  if (!attach(pin, true)) return false;
+  if (!attach(pin, true, kServoPwmHz, kLegacyPwmResolution)) return false;
   const uint32_t duty = (static_cast<uint32_t>(pulse_us) * 16383U + 10000U) / 20000U;
   return ledcWrite(pin, duty);
 }

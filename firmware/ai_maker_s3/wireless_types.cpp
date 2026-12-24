@@ -108,4 +108,11 @@ bool wirelessAllowedOperation(const std::string& op) {
     if (op == allowed) return true;
   return false;
 }
+bool wirelessRequestsLocalIoExtension(const std::string& operation, JsonObjectConst args) {
+  if (operation == "gpio.setup")
+    return contains(args, "initial") || contains(args, "frequency_hz") || args["mode"] == "output_open_drain";
+  if (operation == "pwm.write")
+    return contains(args, "pulse_us") || (args["duty"].is<double>() && !integer(args["duty"]));
+  return false;
+}
 }  // namespace ai_maker

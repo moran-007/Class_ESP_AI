@@ -8,6 +8,26 @@
 
 电脑摄像头和静态图片的 USB 屏幕巡检组合使用现有 `Vision` 模型资源、`Robot.display` 和会话映射，脚本需要屏幕板声明 `session_pin_claims`。 [巡检参数与接线](../tests/modules/pc_vision_screen/README.md)
 
+## 通用总线、编码器与 CAM 反馈
+
+| 接口 | 参数、返回与前提 |
+|---|---|
+| `robot.i2c.set(sda, scl, *, frequency=100000)` | 10 kHz～400 kHz，需 `i2c` 能力。声明会话 GPIO 并返回 `configured`、`physical_verified`。 |
+| `robot.i2c.transfer(address, *, write=b"", read=0)` | 7 位地址 `0x08..0x77`，`write` 为 `bytes` 或 `bytearray`，`read` 为长度，各最多 64 字节。返回 `bytes`。 |
+| `robot.spi.set(sck, miso, mosi, cs, *, frequency=1000000, mode=0)` | 10 kHz～8 MHz，模式 0～3，MSB 优先，CS 低有效；需 `spi`。 |
+| `robot.spi.transfer(data)` | 1～64 字节，每次事务返回收到的同长度 `bytes`。 |
+| `robot.uart.set(tx, rx, *, baudrate=9600)` | 9600～1000000 baud，8N1，需 `uart`。 |
+| `robot.uart.write(data)` / `read(size=64)` | 每次 1～64 字节，写返回本次接受的字节数，读返回当前已有数据。写入缓冲不足报 `DEVICE_BUSY`。 |
+| `robot.encoder.set(a, b, *, filter_ns=1000)` | `0..10000` ns 毛刺过滤，0 关闭；需 `encoder`。A/B 两相四倍频，A 领先 B 为正。 |
+| `robot.encoder.read()` / `clear()` | 返回有符号整数计数，或返回 `cleared` 回执。速度按单位时间计数及每圈总计数计算。 |
+| `i2c/spi/uart/encoder.release()` | 返回 `released`。重复释放可成功，清理失败应重试。 |
+| `read_camera_frame(host, *, port=80, timeout=6.0)` | 显式局域网 IPv4、端口 1～65535、总网络时限 `(0, 30]` 秒。读取已有 CAM 固件的单帧 JPEG，返回 `Frame`，图像解码需要 Pillow。 |
+| `VisionGate(label_map, *, stable_frames=3, max_age=1.0)` | 声明类别到应用值的字符串映射及新鲜度要求。`update(frame, result)` 通过时返回映射值，否则返回 `None`；`reset()` 清除连续样本状态。该对象只评估结果，不发送硬件命令。 |
+
+GPIO 编号和参数为整数。SDK 校验失败抛 `ValueError`，缺少固件能力抛 `UnsupportedCapability`。板端资源冲突、非法操作或驱动故障抛 `DeviceError`。CAM 超时为 `RequestTimeout`，网络 I/O 为 `ConnectionLostError`，非法 HTTP 帧为 `ProtocolError`。参考 [接线、示例与归档无线流程](开发指南.md#通用通信到自主反馈本地扩展)。
+
+普通电脑可用[一条安装指令](跨电脑安装与直接导入_V0.5.md)同时安装SDK、十二课堂和全部Python依赖，允许系统Python全局安装，导入方式和下列API不变；无需先拉取仓库或使用本项目环境。
+
 ## 分类目录
 
 - [概述与调用约定](#概述与调用约定)
@@ -187,23 +207,34 @@ GPIO参数是真正整数，通常拒绝bool、浮点、字符串。数字输出
 
 | 接口 | 参数/返回/前提 |
 |---|---|
-| `digital.set(pin, mode="input")` | 设置input/input_pullup/input_pulldown/output；不接受pwm |
-| `digital.setup(pin, mode="input")` | set别名 |
+| `digital.set(pin, mode="input", *, pull=None, initial=None)` | 支持 `input/input_pullup/input_pulldown/output/output_open_drain`。`mode="input"` 时可用 `pull="none"/"up"/"down"` 选择输入偏置。返回 `pin` 和实际 `mode`。 |
+| `digital.setup(pin, mode="input", *, pull=None, initial=None)` | `digital.set` 的别名 |
 | `digital.read(pin)` | int0/1；先配置；输出模式读的是最后指令值，不是电压测量 |
-| `digital.write(pin, value)` | dict回执；value0/1，须output模式 |
+| `digital.write(pin, value)` | 返回 `pin`、`value`；值为整数 `0/1`，适用于推挽和开漏。开漏 `0` 拉低，`1` 释放。 |
 | `digital.release(pin)` | dict；释放该脚运行模式，不删除外设持久映射 |
 | `analog.set(pin)` / `analog.setup(pin)` | 配置ADC输入模式；ADC候选1～20，板端再检查保留和占用 |
 | `analog.read(pin)` | int原始12bit计数0～4095；未校准电压；须先配置input |
 | `analog.write(pin, value)` | 抛UnsupportedCapability；当前不提供真正DAC模拟电压输出，不会伪装PWM |
-| `pwm.set(pin)` | 设置该脚为PWM；须非维护、无冲突 |
-| `pwm.write(pin, duty)` | duty整数0～100%，固定1kHz；最多4路，GPIO背光占用后3路 |
-| `gpio.setup(pin, mode)` | 旧通用入口；支持上述四种数字模式和pwm |
+| `pwm.set(pin, *, frequency=None)` | 分配 PWM 并从 0% 开始。默认 1000 Hz；显式频率接受 `50～100000` 的整数 Hz，回执含 `requested_hz`、`frequency_hz`、`resolution_bits`。 |
+| `pwm.write(pin, duty)` / `pwm.set_duty(pin, duty)` | `duty` 为 `0～100` 的有限数值。旧固件使用整数。返回 `pin`、指令值 `duty`、`frequency_hz`。 |
+| `pwm.set_pulse_us(pin, pulse_us)` | 写入 `0～20000` 的整数微秒高电平时间，且须不超过当前周期。返回同上，另含 `pulse_us`。 |
+| `gpio.setup(pin, mode, *, initial=None)` | 通用入口；支持数字模式和 `pwm`，通过 `mode` 选择上下拉。 |
 | `gpio.read(pin)` / `gpio.write(pin, value)` / `gpio.release(pin)` | 兼容旧数字操作，约束同digital |
 | `adc.read(pin)` | 兼容analog.read，返回原始计数 |
 
 PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普通PWM。`list_pins`新增digital_input/digital_output/analog_input/analog_output/pwm_output，还要结合reserved和owner判断可用性；GPIO有ADC能力不等于现在可抢占。相关接线和边界见 [IO与音频说明](数字模拟IO与音频测试_V0.5.md)。
 
 <a id="4-舵机板载rgb"></a>
+
+`initial` 仅接受数字输出的整数 `0` 或 `1`，推挽默认 `0`，开漏默认 `1`。开漏外接 3.3V 上拉。使用开漏或 `initial` 需要当前源码 SDK 和声明 `gpio_extended_output=true` 的固件，否则抛 `UnsupportedCapability`。`pull` 会映射为原有模式，因此当前 SDK 可以对旧教学固件使用 `pull`。参数错误抛 `ValueError`，板端保留脚、冲突和配置失败返回 `DeviceError`。新增输出选项用于 USB 实时操作。[GPIO 示例](../examples/portable/65_gpio_modes.py)
+
+### TRIG/ECHO 测距
+
+| 接口 | 参数/返回/前提 |
+|---|---|
+| `ultrasonic.measure_cm(trigger_pin, echo_pin, *, timeout_us=30000)` | 两个不同、未占用且实际可用的 GPIO 号。`timeout_us` 为 `1000～30000` 的整数，包含等待和接收。返回估算厘米值 `float`，ECHO 初始为高或未收到完整回波时返回 `None`。 |
+
+需要当前源码 SDK 和 `ultrasonic=true` 教学固件，需要控制会话且已退出维护。SDK 参数错误抛 `ValueError`，固件缺少能力抛 `UnsupportedCapability`，板端错误抛 `DeviceError`，非法回执抛 `ProtocolError`。每次调用后释放两脚，连续触发间隔至少 60 ms。US-100 使用 3.3V 脉冲模式，5V HC-SR04 的 ECHO 需降压。完整接线和限制见 [开发指南](开发指南.md#trigecho-超声波测距)及 [测距示例](../examples/portable/64_ultrasonic.py)。
 
 ### Robot.servo 与 Robot.led
 

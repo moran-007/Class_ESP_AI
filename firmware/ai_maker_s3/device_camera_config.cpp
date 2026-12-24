@@ -72,7 +72,8 @@ bool DeviceCore::cameraConfigCompatible(const CameraConfig& candidate, std::stri
   camera_config_ = candidate;
   for (int pin = 0; pin <= 48; ++pin) {
     if (!(activeCameraPin(pin) || activeOnboardSdPin(pin))) continue;
-    if (modes_[pin] != PinMode::Unset || audioPin(pin) || sdPin(pin) || servoForPin(pin) || wirelessIndicatorPin(pin)) {
+    if (modes_[pin] != PinMode::Unset || audioPin(pin) || sdPin(pin) || servoForPin(pin) ||
+        wirelessIndicatorPin(pin) || peripheralForPin(pin)) {
       error = "GPIO " + std::to_string(pin) + " is in use";
       break;
     }

@@ -250,7 +250,7 @@ bool DeviceCore::voicePinsAvailable(const StandaloneVoiceConfig& spec) const {
   const auto& screen = saved_display_;
   const std::array<int, 6> display_pins{{screen.sck, screen.mosi, screen.cs, screen.dc, screen.rst, screen.backlight}};
   for (int pin : display_pins) {
-    if (pin >= 0 && (pinReserved(pin) || wirelessIndicatorPin(pin))) return false;
+    if (pin >= 0 && (pinReserved(pin) || wirelessIndicatorPin(pin) || peripheralForPin(pin))) return false;
   }
   const auto pins = voicePins(spec);
   for (size_t i = 0; i < pins.size(); ++i) {
@@ -259,7 +259,7 @@ bool DeviceCore::voicePinsAvailable(const StandaloneVoiceConfig& spec) const {
     // The onboard BOOT switch can be read after start, but GPIO0 stays reserved
     // for every other use, including I2S and the general GPIO interfaces.
     const bool boot_button = i == 0 && pin == 0 && !activeCameraPin(pin) && !activeOnboardSdPin(pin);
-    if ((pinReserved(pin) && !boot_button) || wirelessIndicatorPin(pin) ||
+    if ((pinReserved(pin) && !boot_button) || wirelessIndicatorPin(pin) || peripheralForPin(pin) ||
         std::find(display_pins.begin(), display_pins.end(), pin) != display_pins.end()) return false;
   }
   return true;

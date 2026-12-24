@@ -264,5 +264,21 @@ int main() {
         collision.digital[18] == 1 &&
         call(preserved, "device.status")["data"]["display"]["claimed"] == false,
         "rejected requests preserve saved definitions, indicator level and peripheral ownership");
+  IndicatorHardware bus;
+  ai_maker::DeviceCore bus_device(bus); bus_device.begin();
+  call(bus_device, "session.open");
+  constexpr auto i2c = R"({"sda":12,"scl":13,"frequency":100000})";
+  constexpr auto indicator = R"({"mode":"gpio","pin":12})";
+  check(call(bus_device, "i2c.setup", i2c)["ok"] == true, "I2C claims its pins");
+  bus.peripheral_stop_ok = false;
+  check(call(bus_device, "maintenance.enter")["code"] == "HARDWARE_ERROR", "a bus cleanup failure remains visible");
+  check(call(bus_device, "wireless.indicator.configure", indicator)["code"] == "RESOURCE_CONFLICT",
+        "a wireless indicator cannot claim a bus awaiting cleanup");
+  bus.peripheral_stop_ok = true;
+  check(call(bus_device, "i2c.release")["ok"] == true &&
+        call(bus_device, "wireless.indicator.configure", indicator)["ok"] == true &&
+        call(bus_device, "maintenance.exit")["ok"] == true, "a released pin can become the wireless indicator");
+  check(call(bus_device, "i2c.setup", i2c)["code"] == "RESOURCE_CONFLICT",
+        "a new bus cannot take the wireless indicator signal");
   std::cout << "Wireless indicator: strict config, persistence, RGB/GPIO lifecycle, resource arbitration and program preflight passed\n";
 }

@@ -90,6 +90,61 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         self.assertLessEqual(len(wire.requests[0]["session_id"]), 40)
 
+    def test_digital_pull_names_work_with_legacy_firmware(self):
+        robot, wire = self.connect()
+        robot.digital.set(4, pull="up")
+        robot.digital.setup(5, pull="down")
+        robot.digital.set(6, pull="none")
+        self.assertEqual([r["args"] for r in wire.requests if r["op"] == "gpio.setup"], [
+            {"pin": 4, "mode": "input_pullup"}, {"pin": 5, "mode": "input_pulldown"}, {"pin": 6, "mode": "input"},
+        ])
+        before = len(wire.requests)
+        with self.assertRaises(ValueError):
+            robot.digital.set(4, "output", pull="up")
+        with self.assertRaises(UnsupportedCapability):
+            robot.digital.set(4, "output_open_drain")
+        with self.assertRaises(UnsupportedCapability):
+            robot.gpio.setup(4, "output", initial=1)
+        with self.assertRaises(UnsupportedCapability):
+            robot.ultrasonic.measure_cm(4, 5)
+        self.assertEqual(len(wire.requests), before)
+
+    def test_ultrasonic_distance_and_timeout(self):
+        def mutate(req, result):
+            if req["op"] == "device.info":
+                result["data"]["capabilities"]["ultrasonic"] = True
+            elif req["op"] == "ultrasonic.measure":
+                result["data"] = {"echo_us": {1000: 0, 2000: True, 30000: 5800}[req["args"]["timeout_us"]]}
+            return result
+
+        robot, wire = self.connect(ScriptTransport(mutate=mutate))
+        self.assertEqual(robot.ultrasonic.measure_cm(4, 5), 100.0)
+        self.assertEqual(wire.requests[-1]["args"], {"trigger_pin": 4, "echo_pin": 5, "timeout_us": 30000})
+        self.assertIsNone(robot.ultrasonic.measure_cm(4, 5, timeout_us=1000))
+        with self.assertRaises(ProtocolError):
+            robot.ultrasonic.measure_cm(4, 5, timeout_us=2000)
+        before = len(wire.requests)
+        with self.assertRaises(ValueError):
+            robot.ultrasonic.measure_cm(4, 4)
+        with self.assertRaises(ValueError):
+            robot.ultrasonic.measure_cm(4, 5, timeout_us=30001)
+        self.assertEqual(len(wire.requests), before)
+
+    def test_pwm_extension_preserves_old_firmware_requests(self):
+        robot, wire = self.connect()
+        robot.pwm.set(12)
+        self.assertEqual(wire.requests[-1]["args"], {"pin": 12, "mode": "pwm"})
+        robot.pwm.write(12, 50)
+        self.assertEqual(wire.requests[-1]["args"], {"pin": 12, "duty": 50})
+        before = len(wire.requests)
+        with self.assertRaises(UnsupportedCapability):
+            robot.pwm.set(12, frequency=25000)
+        with self.assertRaises(UnsupportedCapability):
+            robot.pwm.write(12, 30.5)
+        with self.assertRaises(UnsupportedCapability):
+            robot.pwm.set_pulse_us(12, 12)
+        self.assertEqual(len(wire.requests), before)
+
     def test_boot_noise_wrong_ids_and_log_frames_are_ignored(self):
         def mutate(req, result):
             wrong = dict(result, request_id="stale-response")
