@@ -5,6 +5,7 @@
 #include "board_audio.h"
 #include "board_clock.h"
 #include "board_sd.h"
+#include "board_encoder.h"
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -21,13 +22,23 @@ class EspHardware final : public Hardware {
   std::string loadPageSlot(int slot) override;
   bool savePageSlot(int slot, const std::string& data) override;
   bool erasePageSlot(int slot) override;
-  bool configurePin(int pin, PinMode mode) override;
+  bool configurePin(int pin, PinMode mode, int initial) override;
   void releasePin(int pin) override;
   bool writeDigital(int pin, int value) override;
   int readDigital(int pin) override;
+  int measureEcho(int trigger_pin, int echo_pin, int timeout_us) override;
   int readAdc(int pin) override;
-  bool writePwm(int pin, int duty) override;
+  bool configurePwm(int pin, int frequency_hz, PwmTiming& timing) override;
+  bool writePwm(int pin, double duty, int resolution_bits) override;
+  int backlightChannelPwmPin() const override { return channels_[kBacklightPwmChannel]; }
   bool writeServo(int pin, int pulse_us) override;
+  bool peripheralsAvailable() const override { return true; }
+  bool startPeripheral(PeripheralKind kind, const PeripheralSpec& spec) override;
+  bool stopPeripheral(PeripheralKind kind, const PeripheralSpec& spec) override;
+  TransferResult transferPeripheral(PeripheralKind kind, const PeripheralSpec& spec,
+                                    const PeripheralTransfer& transfer, std::string& received) override;
+  bool readEncoder(int& count) override { return encoder_.read(count); }
+  bool clearEncoder() override { return encoder_.clear(); }
   bool writeLed(int red, int green, int blue) override;
   bool beginDisplay(const DisplaySpec& spec) override { return display_.begin(spec); }
   bool fillDisplay(uint16_t color) override { return display_.fill(color); }
@@ -91,7 +102,9 @@ class EspHardware final : public Hardware {
   BoardAudio audio_;
   BoardClock clock_;
   BoardSd sd_;
+  BoardEncoder encoder_;
+  SPIClass peripheral_spi_{HSPI};
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
-  bool attach(int pin, bool servo);
+  bool attach(int pin, bool servo, int frequency_hz, int resolution_bits);
 };
 }  // namespace ai_maker

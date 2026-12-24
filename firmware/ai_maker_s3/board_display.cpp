@@ -8,8 +8,7 @@
 namespace ai_maker {
 namespace {
 constexpr uint32_t kDrawingSpiHz = 8000000;
-constexpr uint8_t kBacklightChannel = 3;
-constexpr uint32_t kBacklightMax = 16383;
+constexpr uint32_t kBacklightMax = (1U << kLegacyPwmResolution) - 1U;
 constexpr int kTextLineHeight = 16;
 
 bool dimensions(const DisplaySpec& spec, int& width, int& height) {
@@ -85,7 +84,7 @@ bool BoardDisplay::begin(const DisplaySpec& spec) {
   font_.setFontDirection(0);
 
   if (spec_.backlight >= 0) {
-    if (!ledcAttachChannel(spec_.backlight, 1000, 14, kBacklightChannel)) {
+    if (!ledcAttachChannel(spec_.backlight, kDefaultPwmHz, kLegacyPwmResolution, kBacklightPwmChannel)) {
       release(); return false;
     }
     backlight_attached_ = true;

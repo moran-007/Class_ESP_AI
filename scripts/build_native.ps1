@@ -13,7 +13,7 @@ $coreDirectory = Join-Path $projectRoot 'firmware\ai_maker_s3'
 $nativeDirectory = Join-Path $projectRoot 'tests\native'
 $outputDirectory = Join-Path $projectRoot 'build-native'
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_sd.cpp', 'device_sd_files.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
+$coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_sd.cpp', 'device_sd_files.cpp', 'device_peripherals.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
 $coreObjects = @()
 foreach ($source in $coreSources) {
     $object = Join-Path $outputDirectory (([IO.Path]::GetFileNameWithoutExtension($source)) + '.o')

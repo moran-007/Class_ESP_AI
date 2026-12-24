@@ -1,5 +1,18 @@
 # 可复制到其他电脑的SDK示例
 
+## 基础 I/O、总线与反馈示例
+
+| 文件 | 用途 |
+|---|---|
+| [64_ultrasonic.py](64_ultrasonic.py) | USB 实时测距，需 `ultrasonic` 固件能力。按板修改 TRIG/ECHO，5V 模块的 ECHO 先降至 3.3V 逻辑。 |
+| [65_gpio_modes.py](65_gpio_modes.py) | 选择上拉、下拉、推挽或开漏实验并按注释接线。`initial` 和开漏需要 `gpio_extended_output` 固件能力。 |
+| [66_pwm_frequency.py](66_pwm_frequency.py) | 带限流电阻的外接 LED，演示 25 kHz、小数占空比和 8 μs 脉宽。需 `pwm_configurable` 固件能力。 |
+| [67_peripheral_buses.py](67_peripheral_buses.py) | 三选一测试 I²C、SPI 回环、UART 回环；需对应固件能力与显式 `--run i2c/spi/uart`。 |
+| [68_camera_feed.py](68_camera_feed.py) | 使用已有 CAM 的 HTTP 端点读取局域网 JPEG，显式启用后返回一张 `Frame`。 |
+| [69_two_board_usb.py](69_two_board_usb.py) | 显式选择两个 USB 串口并行亮灯，报告电脑收到回执的时间差。无线另见 [归档路径](../../docs/开发指南.md#05-多设备联动)。 |
+| [70_camera_feedback.py](70_camera_feedback.py) | CAM → 电脑视觉 → 连续帧门控 → 短时 RGB 反馈，默认不联网。 |
+| [71_motor_encoder.py](71_motor_encoder.py) | `--read` 手转读正交编码器，`--motor` 才驱动接至独立驱动器的低压电机。 |
+
 实际屏幕固化、清除与恢复原默认页的测试文件在 [tests/standalone](../../tests/standalone/README.md)，直接导入ai_robot；不会清除原页面模板或全部舵机配置。
 
 这些文件只导入已安装的 `ai_robot`，没有 `_board`、项目目录定位或绝对路径。01～11沿用SDK0.5接口；12～14最低需SDK/固件0.6.0；15的begin/end录制最低需SDK0.6.1及固件0.6.0；16计数器需SDK/固件0.7.0及standalone_counter能力；25～26需本地SDK0.10.0、教学固件0.9.0及standalone_page_program能力。历次软件和实物验证分别记录在verification，新功能不沿用旧屏幕验收结论。本地新包尚未发布GitHub附件，公开0.9.0下载仍提供旧SDK。可以把某个文件单独复制到其他文件夹编写、运行。IO直接在文件开头 `set(...)` 中调整。

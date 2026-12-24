@@ -96,6 +96,37 @@ class NativeIntegrationTests(unittest.TestCase):
         robot.stop()
         robot.close()
 
+    def test_ultrasonic_and_output_modes(self):
+        robot = self.connect()
+        robot.digital.set(4, "output_open_drain")
+        self.assertEqual(robot.digital.read(4), 1)
+        robot.digital.write(4, 0)
+        with self.assertRaises(DeviceError) as raised:
+            robot.ultrasonic.measure_cm(4, 5)
+        self.assertEqual(raised.exception.code, "RESOURCE_CONFLICT")
+        self.assertEqual(robot.digital.read(4), 0)
+        robot.digital.release(4)
+        self.assertEqual(robot.ultrasonic.measure_cm(4, 5), 100.0)
+        self.assertIsNone(robot.ultrasonic.measure_cm(4, 5, timeout_us=1000))
+        self.assertTrue(all(not row["owner"] for row in robot.list_pins() if row["pin"] in (4, 5)))
+        robot.digital.setup(4, "output", initial=1)
+        self.assertEqual(robot.digital.read(4), 1)
+        robot.digital.set(5, pull="down")
+        self.assertEqual(robot.get_status()["gpio"], [
+            {"pin": 4, "mode": "output", "value": 1}, {"pin": 5, "mode": "input_pulldown", "value": 0},
+        ])
+
+    def test_pwm_frequency_fractional_duty_and_pulse(self):
+        robot = self.connect()
+        config = robot.pwm.set(12, frequency=25000)
+        self.assertEqual(config["frequency_hz"], 25000)
+        self.assertEqual(robot.pwm.write(12, 30.5)["duty"], 30.5)
+        self.assertEqual(robot.pwm.set_pulse_us(12, 8)["duty"], 20.0)
+        with self.assertRaises(DeviceError) as raised:
+            robot.pwm.set_pulse_us(12, 41)
+        self.assertEqual(raised.exception.code, "INVALID_ARGUMENT")
+        self.assertEqual(robot.get_status()["gpio"][0]["value"], 20.0)
+
     def test_gpio_adc_pwm_and_reserved_resources(self):
         robot = self.connect()
         pins = robot.list_pins()

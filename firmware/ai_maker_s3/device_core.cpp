@@ -1,4 +1,6 @@
 #include "device_core.h"
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
@@ -6,6 +8,11 @@
 
 namespace ai_maker {
 namespace {
+constexpr int kMinPwmHz = 50;
+constexpr int kMaxPwmHz = 100000;
+// Keep one timer configuration available for servos and one for backlight.
+constexpr size_t kExtraPwmFrequencies = 2;
+
 void fail(JsonDocument& reply, const char* code, const char* message) {
   reply["ok"] = false; reply["code"] = code; reply["message"] = message; reply.remove("data");
 }
@@ -60,10 +67,13 @@ const char* modeName(PinMode mode) {
     case PinMode::InputPullup: return "input_pullup";
     case PinMode::InputPulldown: return "input_pulldown";
     case PinMode::Output: return "output";
+    case PinMode::OutputOpenDrain: return "output_open_drain";
     case PinMode::Pwm: return "pwm";
     default: return "unset";
   }
 }
+bool digitalOutput(PinMode mode) { return mode == PinMode::Output || mode == PinMode::OutputOpenDrain; }
+bool reservedPwmFrequency(int hz) { return hz == kDefaultPwmHz || hz == kServoPwmHz; }
 std::array<int, 6> displayPins(const DisplaySpec& d) { return {{d.sck, d.mosi, d.cs, d.dc, d.rst, d.backlight}}; }
 bool displayPin(const DisplaySpec& d, int pin) {
   if (!d.enabled || pin < 0) return false;
@@ -164,6 +174,7 @@ bool DeviceCore::stopOutputs() {
   clearProgramPage();
   const bool audio_stopped = releaseAudioDevice(false);
   const bool sd_stopped = releaseSdDevice();
+  const bool peripherals_stopped = releasePeripherals();
   bool display_stopped = true;
   if (display_active_ || !display_driver_ok_) {
     display_stopped = hardware_.releaseDisplay();
@@ -179,14 +190,14 @@ bool DeviceCore::stopOutputs() {
   }
   for (size_t pin = 0; pin < modes_.size(); ++pin) {
     if (modes_[pin] == PinMode::Unset) continue;
-    hardware_.releasePin(static_cast<int>(pin)); modes_[pin] = PinMode::Unset; values_[pin] = 0;
+    releaseGpio(static_cast<int>(pin));
   }
   for (size_t i = 0; i < servo_count_; ++i) {
     auto& servo = servos_[i];
     if (servo.active) hardware_.releasePin(servo.pin);
     servo.active = false;
   }
-  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && sd_stopped;
+  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && sd_stopped && peripherals_stopped;
   if (stopped) restoreProgramConfiguration();
   return stopped;
 }
@@ -218,6 +229,7 @@ const ServoSpec* DeviceCore::savedServo(const std::string& name) const {
 }
 std::string DeviceCore::pinOwner(int pin) const {
   if (reservedPin(pin)) return "system";
+  if (const char* peripheral = peripheralForPin(pin)) return peripheral;
   if (sdPin(pin)) return "sd";
   if (audioPin(pin)) return pin == audio_.din ? "audio:mic_in" : "audio:output";
   if (displayPin(display_, pin)) return "display";
@@ -232,20 +244,23 @@ void DeviceCore::clearSessionConfiguration() {
 bool DeviceCore::displayConflict(const DisplaySpec& display, std::string& error) const {
   for (int pin : displayPins(display)) {
     if (pin < 0) continue;
-    if (modes_[pin] != PinMode::Unset || servoForPin(pin) || audioPin(pin) || sdPin(pin)) {
+    if (modes_[pin] != PinMode::Unset || servoForPin(pin) || audioPin(pin) || sdPin(pin) || peripheralForPin(pin)) {
       error = "Display GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin); return true;
     }
   }
   if (display.backlight >= 0) {
-    size_t pwm_count = 0;
-    for (auto mode : modes_) if (mode == PinMode::Pwm) ++pwm_count;
-    if (pwm_count > 3) { error = "Display backlight requires one free general PWM channel"; return true; }
+    const int pwm_pin = hardware_.backlightChannelPwmPin();
+    if (pwm_pin >= 0) {
+      error = "Display backlight channel is used by PWM on GPIO " + std::to_string(pwm_pin);
+      return true;
+    }
   }
   return false;
 }
 bool DeviceCore::servoConflict(const ServoSpec& servo, std::string& error) const {
   const auto* other = servoForPin(servo.pin);
   if (modes_[servo.pin] != PinMode::Unset || displayPin(display_, servo.pin) || audioPin(servo.pin) || sdPin(servo.pin) ||
+      peripheralForPin(servo.pin) ||
       (other && other->name != servo.name)) {
     error = "Servo GPIO " + std::to_string(servo.pin) + " is claimed by " + pinOwner(servo.pin); return true;
   }
@@ -456,6 +471,9 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["i2s_audio"] = kAudioTransportSupported; caps["configurable_audio_pins"] = kAudioTransportSupported;
     caps["full_duplex_audio"] = false; data["audio_transport"] = "native-usb-required";
     caps["digital_input"] = true; caps["digital_output"] = true;
+    caps["gpio_extended_output"] = true; caps["ultrasonic"] = true;
+    caps["pwm_configurable"] = true;
+    writePeripheralCapabilities(caps);
     caps["analog_input"] = true; caps["analog_output"] = false; caps["pwm_output"] = true;
     caps["pin_pagination"] = true;
     caps["standalone_program"] = true;
@@ -484,7 +502,10 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     limits["audio_chunk_bytes"] = kAudioChunkBytes; limits["audio_stream_bytes"] = 1920000;
     limits["page_project_bytes"] = kMaxPageProjectBytes; limits["page_upload_chunk_bytes"] = 768;
     limits["page_count"] = 4; limits["page_widgets"] = 32; limits["page_images"] = 4; limits["page_image_edge"] = 48;
-    limits["pwm_frequency_hz"] = 1000; limits["lease_ms"] = kLeaseMs; return;
+    limits["pwm_frequency_hz"] = kDefaultPwmHz;
+    limits["pwm_min_hz"] = kMinPwmHz; limits["pwm_max_hz"] = kMaxPwmHz;
+    limits["pwm_extra_frequencies"] = kExtraPwmFrequencies;
+    limits["lease_ms"] = kLeaseMs; return;
   }
   if (op == "device.status") {
     data["reset_pending"] = reset_pending_;
@@ -508,7 +529,16 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     auto gpio = data["gpio"].to<JsonArray>();
     for (size_t pin = 0; pin < modes_.size(); ++pin) if (modes_[pin] != PinMode::Unset) {
       auto item = gpio.add<JsonObject>(); item["pin"] = pin;
-      item["mode"] = modeName(modes_[pin]); item["value"] = values_[pin];
+      item["mode"] = modeName(modes_[pin]);
+      if (modes_[pin] == PinMode::Pwm) {
+        const auto& pwm = pwm_[pin];
+        item["value"] = pwm.duty;
+        item["requested_hz"] = pwm.requested_hz;
+        item["frequency_hz"] = pwm.timing.frequency_hz;
+        item["resolution_bits"] = pwm.timing.resolution_bits;
+      } else {
+        item["value"] = values_[pin];
+      }
     }
     auto servos = data["servos"].to<JsonArray>();
     for (size_t i = 0; i < servo_count_; ++i) {
@@ -651,7 +681,9 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op.compare(0, 6, "pages.") == 0) return dispatchPages(op, args, response);
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
+  if (dispatchPeripheral(op, args, response)) return;
   if (maintenance_) return fail(response, "MAINTENANCE_REQUIRED", "Hardware operations are disabled in maintenance");
+  if (op == "ultrasonic.measure") return dispatchUltrasonic(args, response);
   if (op.compare(0, 3, "sd.") == 0) return dispatchSd(op, args, response);
   if (op.compare(0, 8, "display.") == 0) return dispatchDisplay(op, args, response);
   if (op == "led.set" || op == "led.off") {
@@ -700,7 +732,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   const int pin = args["pin"].as<int>();
   if (!validPin(pin)) return fail(response, "PIN_INVALID", "GPIO does not exist on ESP32-S3");
   if (reservedPin(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
-  if (servoForPin(pin) || displayPin(display_, pin) || audioPin(pin) || sdPin(pin)) {
+  if (servoForPin(pin) || displayPin(display_, pin) || audioPin(pin) || sdPin(pin) || peripheralForPin(pin)) {
     const auto message = "GPIO " + std::to_string(pin) + " is claimed by " + pinOwner(pin);
     return fail(response, "RESOURCE_CONFLICT", message.c_str());
   }
@@ -711,23 +743,53 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     else if (mode == "input_pullup") next = PinMode::InputPullup;
     else if (mode == "input_pulldown") next = PinMode::InputPulldown;
     else if (mode == "output") next = PinMode::Output;
+    else if (mode == "output_open_drain") next = PinMode::OutputOpenDrain;
     else if (mode == "pwm") next = PinMode::Pwm;
     else return fail(response, "INVALID_ARGUMENT", "Unsupported GPIO mode");
+    int initial = next == PinMode::OutputOpenDrain ? 1 : 0;
+    if (!args["initial"].isUnbound()) {
+      if (!digitalOutput(next) || !integer(args["initial"]) || args["initial"].as<int>() < 0 || args["initial"].as<int>() > 1)
+        return fail(response, "INVALID_ARGUMENT", "initial must be integer 0 or 1 and requires digital output mode");
+      initial = args["initial"].as<int>();
+    }
+    const bool custom_frequency = !args["frequency_hz"].isUnbound();
+    int frequency_hz = kDefaultPwmHz;
+    if (custom_frequency) {
+      if (next != PinMode::Pwm || !integer(args["frequency_hz"]))
+        return fail(response, "INVALID_ARGUMENT", "frequency_hz must be an integer and requires PWM mode");
+      frequency_hz = args["frequency_hz"].as<int>();
+      if (frequency_hz < kMinPwmHz || frequency_hz > kMaxPwmHz)
+        return fail(response, "INVALID_ARGUMENT", "frequency_hz must be within 50 to 100000 Hz");
+    }
     if (next == PinMode::Pwm) {
       size_t count = 0;
       for (size_t p = 0; p < modes_.size(); ++p) if (p != static_cast<size_t>(pin) && modes_[p] == PinMode::Pwm) ++count;
       const size_t limit = display_.enabled && display_.backlight >= 0 ? 3 : 4;
       if (count >= limit) return fail(response, "RESOURCE_CONFLICT", "General PWM channels are exhausted; backlight reserves one channel");
+      if (!pwmFrequencyAvailable(pin, frequency_hz))
+        return fail(response, "RESOURCE_CONFLICT", "At most two PWM frequencies other than 50 and 1000 Hz can run together");
     }
-    if (modes_[pin] != PinMode::Unset) hardware_.releasePin(pin);
-    modes_[pin] = PinMode::Unset; values_[pin] = 0;
-    if (!hardware_.configurePin(pin, next)) {
-      hardware_.releasePin(pin); return fail(response, "HARDWARE_ERROR", "GPIO could not be configured");
+    if (modes_[pin] != PinMode::Unset) releaseGpio(pin);
+    if (next == PinMode::Pwm) {
+      PwmTiming timing;
+      if (!hardware_.configurePwm(pin, frequency_hz, timing)) {
+        releaseGpio(pin);
+        return fail(response, "HARDWARE_ERROR", "PWM could not be configured");
+      }
+      pwm_[pin] = {frequency_hz, timing, 0};
+      if (custom_frequency) {
+        data["requested_hz"] = frequency_hz;
+        data["frequency_hz"] = timing.frequency_hz;
+        data["resolution_bits"] = timing.resolution_bits;
+      }
+    } else if (!hardware_.configurePin(pin, next, initial)) {
+      releaseGpio(pin);
+      return fail(response, "HARDWARE_ERROR", "GPIO could not be configured");
     }
-    modes_[pin] = next; data["pin"] = pin; data["mode"] = mode; return;
+    modes_[pin] = next; values_[pin] = initial; data["pin"] = pin; data["mode"] = mode; return;
   }
   if (op == "gpio.release") {
-    hardware_.releasePin(pin); modes_[pin] = PinMode::Unset; values_[pin] = 0;
+    releaseGpio(pin);
     data["pin"] = pin; data["released"] = true; return;
   }
   if (modes_[pin] == PinMode::Unset) return fail(response, "INVALID_ARGUMENT", "Call gpio.setup first");
@@ -740,32 +802,105 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   }
   if (op == "gpio.read") {
     if (modes_[pin] == PinMode::Pwm) return fail(response, "INVALID_ARGUMENT", "Read PWM duty from device.status");
-    const bool commanded = modes_[pin] == PinMode::Output;
+    const bool commanded = digitalOutput(modes_[pin]);
     const int value = commanded ? values_[pin] : hardware_.readDigital(pin);
     if (value != 0 && value != 1) return fail(response, "HARDWARE_ERROR", "Digital input read failed");
     data["pin"] = pin; data["value"] = value; data["source"] = commanded ? "commanded" : "input"; return;
   }
   if (op == "gpio.write") {
-    if (modes_[pin] != PinMode::Output) return fail(response, "INVALID_ARGUMENT", "GPIO is not configured as output");
+    if (!digitalOutput(modes_[pin])) return fail(response, "INVALID_ARGUMENT", "GPIO is not configured as digital output");
     if (!integer(args["value"]) || args["value"].as<int>() < 0 || args["value"].as<int>() > 1)
       return fail(response, "INVALID_ARGUMENT", "value must be integer 0 or 1");
     const int value = args["value"].as<int>();
     if (!hardware_.writeDigital(pin, value)) {
-      hardware_.releasePin(pin); modes_[pin] = PinMode::Unset;
+      releaseGpio(pin);
       return fail(response, "HARDWARE_ERROR", "Digital output failed");
     }
     values_[pin] = value; data["pin"] = pin; data["value"] = value; return;
   }
+  writePwm(pin, args, response);
+}
+
+void DeviceCore::releaseGpio(int pin) {
+  hardware_.releasePin(pin);
+  modes_[pin] = PinMode::Unset;
+  values_[pin] = 0;
+  pwm_[pin] = {};
+}
+
+bool DeviceCore::pwmFrequencyAvailable(int pin, int frequency_hz) const {
+  if (reservedPwmFrequency(frequency_hz)) return true;
+  std::array<int, kExtraPwmFrequencies> others{};
+  size_t count = 0;
+  for (size_t p = 0; p < pwm_.size(); ++p) {
+    if (p == static_cast<size_t>(pin) || modes_[p] != PinMode::Pwm) continue;
+    const int hz = pwm_[p].requested_hz;
+    if (hz == frequency_hz || reservedPwmFrequency(hz) ||
+        std::find(others.begin(), others.end(), hz) != others.end()) continue;
+    others[count++] = hz;
+    if (count == others.size()) return false;
+  }
+  return true;
+}
+
+void DeviceCore::writePwm(int pin, JsonObjectConst args, JsonDocument& response) {
   if (modes_[pin] != PinMode::Pwm) return fail(response, "INVALID_ARGUMENT", "GPIO is not configured as PWM");
-  if (!integer(args["duty"]) || args["duty"].as<int>() < 0 || args["duty"].as<int>() > 100)
-    return fail(response, "INVALID_ARGUMENT", "duty must be integer 0 to 100");
-  const int duty = args["duty"].as<int>();
-  if (!hardware_.writePwm(pin, duty)) {
-    hardware_.releasePin(pin); modes_[pin] = PinMode::Unset;
+  auto& pwm = pwm_[pin];
+  auto data = response["data"].as<JsonObject>();
+  const bool by_pulse = !args["pulse_us"].isUnbound();
+  double duty;
+  if (by_pulse) {
+    if (!args["duty"].isUnbound() || !integer(args["pulse_us"]))
+      return fail(response, "INVALID_ARGUMENT", "pulse_us must be an integer and replaces duty");
+    const int pulse_us = args["pulse_us"].as<int>();
+    const int64_t pulse_fraction = static_cast<int64_t>(pulse_us) * pwm.timing.frequency_hz;
+    if (pulse_us < 0 || pulse_us > 20000 || pulse_fraction > 1000000)
+      return fail(response, "INVALID_ARGUMENT", "pulse_us must fit within one PWM period");
+    duty = pulse_fraction / 10000.0;
+    data["pulse_us"] = pulse_us;
+  } else {
+    duty = args["duty"].as<double>();
+    if (!args["duty"].is<double>() || !std::isfinite(duty) || duty < 0 || duty > 100)
+      return fail(response, "INVALID_ARGUMENT", "duty must be a number from 0 to 100");
+  }
+  if (!hardware_.writePwm(pin, duty, pwm.timing.resolution_bits)) {
+    releaseGpio(pin);
     return fail(response, "HARDWARE_ERROR", "PWM output failed");
   }
-  values_[pin] = duty; data["pin"] = pin; data["duty"] = duty; data["frequency_hz"] = 1000;
+  pwm.duty = duty;
+  data["pin"] = pin; data["duty"] = duty; data["frequency_hz"] = pwm.timing.frequency_hz;
 }
+
+void DeviceCore::dispatchUltrasonic(JsonObjectConst args, JsonDocument& response) {
+  if (!onlyKeys(args, {"trigger_pin", "echo_pin", "timeout_us"}) || !integer(args["trigger_pin"]) ||
+      !integer(args["echo_pin"]) || !integer(args["timeout_us"]))
+    return fail(response, "INVALID_ARGUMENT", "trigger_pin, echo_pin and timeout_us must be integers");
+  const int trigger_pin = args["trigger_pin"].as<int>();
+  const int echo_pin = args["echo_pin"].as<int>();
+  const int timeout_us = args["timeout_us"].as<int>();
+  if (trigger_pin == echo_pin || timeout_us < 1000 || timeout_us > 30000)
+    return fail(response, "INVALID_ARGUMENT", "Use distinct GPIOs and timeout_us from 1000 to 30000");
+  for (int pin : {trigger_pin, echo_pin}) {
+    if (!validPin(pin)) return fail(response, "PIN_INVALID", "GPIO does not exist on ESP32-S3");
+    if (reservedPin(pin)) return fail(response, "PIN_RESERVED", "GPIO is reserved by this board profile");
+    const auto owner = pinOwner(pin);
+    if (!owner.empty()) {
+      const auto message = "GPIO " + std::to_string(pin) + " is claimed by " + owner;
+      return fail(response, "RESOURCE_CONFLICT", message.c_str());
+    }
+  }
+
+  // The serialized dispatcher holds both otherwise idle pins only for this request.
+  int echo_us = -1;
+  if (hardware_.configurePin(echo_pin, PinMode::InputPulldown) && hardware_.configurePin(trigger_pin, PinMode::Output))
+    echo_us = hardware_.measureEcho(trigger_pin, echo_pin, timeout_us);
+  hardware_.releasePin(trigger_pin);
+  hardware_.releasePin(echo_pin);
+  if (echo_us < 0 || echo_us > timeout_us)
+    return fail(response, "HARDWARE_ERROR", "Ultrasonic GPIO or pulse capture failed");
+  response["data"]["echo_us"] = echo_us;
+}
+
 void DeviceCore::dispatchDisplay(const std::string& op, JsonObjectConst args, JsonDocument& response) {
   auto data = response["data"].as<JsonObject>();
   const auto commanded = [&]() { data["state"] = "commanded"; data["physical_verified"] = false; };

@@ -24,6 +24,7 @@ from .wifi import Wifi
 from .voice import RobotVoice
 from .clock import Clock
 from .sd import Sd
+from .peripherals import Encoder, I2c, Spi, Uart
 
 MAX_LINE = 4096
 PROTOCOL_VERSION = 1
@@ -90,6 +91,11 @@ class Robot:
         self.pwm = _PWM(self)
         self.digital = _Digital(self)
         self.analog = _Analog(self)
+        self.ultrasonic = _Ultrasonic(self)
+        self.i2c = I2c(self)
+        self.spi = Spi(self)
+        self.uart = Uart(self)
+        self.encoder = Encoder(self)
         self.servo = _Servo(self)
         self.led = _LED(self)
         self.config = _Config(self)
@@ -445,14 +451,28 @@ class Robot:
                 pass
 
 
+_INPUT_MODES = {"none": "input", "up": "input_pullup", "down": "input_pulldown"}
+_DIGITAL_OUTPUT_MODES = ("output", "output_open_drain")
+_DIGITAL_MODES = (*_INPUT_MODES.values(), *_DIGITAL_OUTPUT_MODES)
+
+
 class _GPIO:
     def __init__(self, robot: Robot): self._robot = robot
 
-    def setup(self, pin: int, mode: str) -> dict[str, Any]:
+    def setup(self, pin: int, mode: str, *, initial: int | None = None) -> dict[str, Any]:
         _integer(pin, "pin", 0, 48)
-        if mode not in ("input", "input_pullup", "input_pulldown", "output", "pwm"):
-            raise ValueError("mode 必须为 input/input_pullup/input_pulldown/output/pwm")
-        return self._robot._request("gpio.setup", {"pin": pin, "mode": mode})
+        if mode not in (*_DIGITAL_MODES, "pwm"):
+            raise ValueError("mode 必须为 input/input_pullup/input_pulldown/output/output_open_drain/pwm")
+        args: dict[str, Any] = {"pin": pin, "mode": mode}
+        if initial is not None:
+            if mode not in _DIGITAL_OUTPUT_MODES:
+                raise ValueError("initial 仅用于数字输出")
+            args["initial"] = _integer(initial, "initial", 0, 1)
+        if (initial is not None or mode == "output_open_drain") and (
+            self._robot._info.get("capabilities", {}).get("gpio_extended_output") is not True
+        ):
+            raise UnsupportedCapability("开漏输出和 initial 参数需要支持 gpio_extended_output 的固件")
+        return self._robot._request("gpio.setup", args)
 
     def read(self, pin: int) -> int:
         return self._robot._request("gpio.read", {"pin": _integer(pin, "pin", 0, 48)})["value"]
@@ -476,13 +496,18 @@ class _Digital:
     """Digital0/1 only. Use analog for ADC input and pwm for duty output."""
     def __init__(self, robot: Robot): self._robot = robot
 
-    def set(self, pin: int, mode: str = 'input') -> dict[str, Any]:
-        if mode not in ('input','input_pullup','input_pulldown','output'):
-            raise ValueError('digital模式只接受input/input_pullup/input_pulldown/output；PWM请用robot.pwm.set')
-        return self._robot.gpio.setup(pin, mode)
+    def set(self, pin: int, mode: str = "input", *, pull: str | None = None,
+            initial: int | None = None) -> dict[str, Any]:
+        """Configure a digital input or output for the current session."""
+        if pull is not None:
+            if mode != "input" or not isinstance(pull, str) or pull not in _INPUT_MODES:
+                raise ValueError('pull 必须为 "none"、"up" 或 "down"，且只用于 mode="input"')
+            mode = _INPUT_MODES[pull]
+        if mode not in _DIGITAL_MODES:
+            raise ValueError("digital 只支持数字模式，PWM 请用 robot.pwm.set")
+        return self._robot.gpio.setup(pin, mode, initial=initial)
 
-    def setup(self, pin: int, mode: str = 'input') -> dict[str, Any]:
-        return self.set(pin, mode)
+    setup = set
 
     def read(self, pin: int) -> int: return self._robot.gpio.read(pin)
 
@@ -510,12 +535,57 @@ class _Analog:
 class _PWM:
     def __init__(self, robot: Robot): self._robot = robot
 
-    def set(self, pin: int) -> dict[str, Any]: return self._robot.gpio.setup(pin, 'pwm')
+    def _require_configurable(self) -> None:
+        if self._robot._info.get("capabilities", {}).get("pwm_configurable") is not True:
+            raise UnsupportedCapability("PWM 频率、小数占空比和脉宽需要支持 pwm_configurable 的固件")
 
-    def write(self, pin: int, duty: int) -> dict[str, Any]:
-        return self._robot._request("pwm.write", {"pin": _integer(pin, "pin", 0, 48), "duty": _integer(duty, "duty", 0, 100)})
+    def set(self, pin: int, *, frequency: int | None = None) -> dict[str, Any]:
+        """Configure PWM at 1 kHz by default and start with zero duty."""
+        if frequency is None:
+            return self._robot.gpio.setup(pin, "pwm")
+        _integer(pin, "pin", 0, 48)
+        _integer(frequency, "frequency", 50, 100000)
+        self._require_configurable()
+        return self._robot._request("gpio.setup", {"pin": pin, "mode": "pwm", "frequency_hz": frequency})
+
+    def write(self, pin: int, duty: int | float) -> dict[str, Any]:
+        """Write a duty-cycle percentage from 0 to 100."""
+        _integer(pin, "pin", 0, 48)
+        if type(duty) not in (int, float) or not 0 <= duty <= 100:
+            raise ValueError("duty 必须为 0～100 的有限数值")
+        if type(duty) is float:
+            self._require_configurable()
+        return self._robot._request("pwm.write", {"pin": pin, "duty": duty})
 
     set_duty = write
+
+    def set_pulse_us(self, pin: int, pulse_us: int) -> dict[str, Any]:
+        """Set the high time in whole microseconds within the current PWM period."""
+        _integer(pin, "pin", 0, 48)
+        _integer(pulse_us, "pulse_us", 0, 20000)
+        self._require_configurable()
+        return self._robot._request("pwm.write", {"pin": pin, "pulse_us": pulse_us})
+
+
+class _Ultrasonic:
+    def __init__(self, robot: Robot): self._robot = robot
+
+    def measure_cm(self, trigger_pin: int, echo_pin: int, *, timeout_us: int = 30000) -> float | None:
+        """Measure a TRIG/ECHO sensor once, returning cm or None on missing echo."""
+        _integer(trigger_pin, "trigger_pin", 0, 48)
+        _integer(echo_pin, "echo_pin", 0, 48)
+        _integer(timeout_us, "timeout_us", 1000, 30000)
+        if trigger_pin == echo_pin:
+            raise ValueError("TRIG 与 ECHO 必须使用不同 GPIO")
+        if self._robot._info.get("capabilities", {}).get("ultrasonic") is not True:
+            raise UnsupportedCapability("超声波测距需要支持 ultrasonic 的教学固件")
+        reply = self._robot._request("ultrasonic.measure", {
+            "trigger_pin": trigger_pin, "echo_pin": echo_pin, "timeout_us": timeout_us,
+        })
+        echo_us = reply.get("echo_us")
+        if type(echo_us) is not int or not 0 <= echo_us <= timeout_us:
+            raise ProtocolError("超声波测距回执的 echo_us 不合法")
+        return echo_us / 58.0 if echo_us else None
 
 
 class _Config:

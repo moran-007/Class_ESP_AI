@@ -111,6 +111,65 @@ void gpio_modes_and_release() {
   f.hardware.digital[4] = 1;
   read = f.ok("gpio.read", R"({"pin":4})");
   require(read["data"]["value"] == 1 && read["data"]["source"] == "input", "input reads actual adapter level");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input_pulldown"})");
+  require(f.hardware.modes[4] == ai_maker::PinMode::InputPulldown, "pulldown reaches the driver");
+}
+
+void extended_gpio_outputs() {
+  Fixture f;
+  f.open();
+  require(f.ok("device.info")["data"]["capabilities"]["gpio_extended_output"] == true, "advertise output extensions");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output","initial":1})");
+  require(f.hardware.digital[4] == 1 && f.ok("gpio.read", R"({"pin":4})")["data"]["value"] == 1,
+          "preload the requested push-pull level");
+  f.error("gpio.setup", R"({"pin":4,"mode":"input","initial":0})", "INVALID_ARGUMENT");
+  f.error("gpio.setup", R"({"pin":4,"mode":"output_open_drain","initial":true})", "INVALID_ARGUMENT");
+  require(f.hardware.digital[4] == 1 && f.hardware.modes[4] == ai_maker::PinMode::Output,
+          "invalid replacement preserves existing output");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output_open_drain"})");
+  require(f.hardware.modes[4] == ai_maker::PinMode::OutputOpenDrain && f.hardware.digital[4] == 1,
+          "open-drain starts released by default");
+  f.ok("gpio.write", R"({"pin":4,"value":0})");
+  auto read = f.ok("gpio.read", R"({"pin":4})");
+  require(f.hardware.digital[4] == 0 && read["data"]["value"] == 0 && read["data"]["source"] == "commanded",
+          "open-drain write commands low and reads the last command");
+  require(f.ok("device.status")["data"]["gpio"][0]["mode"] == "output_open_drain", "status shows open-drain mode");
+  f.ok("session.close");
+  require(f.hardware.modes[4] == ai_maker::PinMode::Unset, "session close releases open-drain pin");
+}
+
+void ultrasonic_measurement() {
+  Fixture f;
+  constexpr const char* pins = R"({"trigger_pin":4,"echo_pin":5,"timeout_us":30000})";
+  require(f.ok("device.info")["data"]["capabilities"]["ultrasonic"] == true, "advertise ultrasound capability");
+  f.error("ultrasonic.measure", pins, "SESSION_REQUIRED");
+  f.open();
+  f.ok("gpio.setup", R"({"pin":5,"mode":"pwm"})");
+  f.ok("pwm.write", R"({"pin":5,"duty":25})");
+  f.error("ultrasonic.measure", pins, "RESOURCE_CONFLICT");
+  f.error("ultrasonic.measure", R"({"trigger_pin":19,"echo_pin":5,"timeout_us":30000})", "PIN_RESERVED");
+  f.error("ultrasonic.measure", R"({"trigger_pin":23,"echo_pin":5,"timeout_us":30000})", "PIN_INVALID");
+  f.error("ultrasonic.measure", R"({"trigger_pin":4,"echo_pin":4,"timeout_us":30000})", "INVALID_ARGUMENT");
+  f.error("ultrasonic.measure", R"({"trigger_pin":4,"echo_pin":5,"timeout_us":30001})", "INVALID_ARGUMENT");
+  require(f.hardware.echo_measurements == 0 && f.hardware.pwm[5] == 25, "invalid measurement leaves other pins untouched");
+  f.ok("gpio.release", R"({"pin":5})");
+  f.ok("servo.configure", R"({"name":"head","pin":4,"min_angle":30,"max_angle":150,"min_pulse_us":1000,"max_pulse_us":2000})");
+  f.error("ultrasonic.measure", pins, "RESOURCE_CONFLICT");
+  f.ok("session.close");
+  f.open();
+  require(f.ok("ultrasonic.measure", pins)["data"]["echo_us"] == 5800, "report echo as microseconds");
+  require(f.ok("ultrasonic.measure", R"({"trigger_pin":4,"echo_pin":5,"timeout_us":1000})")["data"]["echo_us"] == 0,
+          "no echo within timeout has a distinct result");
+  f.hardware.echo_us = -1;
+  f.error("ultrasonic.measure", pins, "HARDWARE_ERROR");
+  f.hardware.output_ok = false;
+  f.error("ultrasonic.measure", pins, "HARDWARE_ERROR");
+  require(f.hardware.echo_measurements == 3 && f.hardware.modes[4] == ai_maker::PinMode::Unset &&
+          f.hardware.modes[5] == ai_maker::PinMode::Unset && f.ok("device.status")["data"]["gpio"].size() == 0,
+          "measurement releases both pins and leaves no owner even on driver failure");
+  f.hardware.output_ok = true;
+  f.ok("maintenance.enter");
+  f.error("ultrasonic.measure", pins, "MAINTENANCE_REQUIRED");
 }
 
 void adc_and_pin_capabilities() {
@@ -137,6 +196,27 @@ void adc_and_pin_capabilities() {
   require(analog && usb, "pin list must describe analog and reserved resources");
 }
 
+void peripheral_claims_survive_failed_cleanup() {
+  Fixture f;
+  f.open();
+  constexpr auto i2c = R"({"sda":4,"scl":5,"frequency":100000})";
+  f.hardware.peripheral_start_ok = false;
+  f.hardware.peripheral_stop_ok = false;
+  f.error("i2c.setup", i2c, "HARDWARE_ERROR");
+  f.error("gpio.setup", R"({"pin":4,"mode":"output"})", "RESOURCE_CONFLICT");
+  f.error("i2c.transfer", R"({"address":64,"tx":[],"read":1})", "INVALID_ARGUMENT");
+  f.error("outputs.stop", "{}", "HARDWARE_ERROR");
+  f.hardware.peripheral_start_ok = true;
+  f.hardware.peripheral_stop_ok = true;
+  f.ok("i2c.release");
+  f.ok("i2c.setup", i2c);
+  f.error("i2c.transfer", R"({"address":64,"tx":[true],"read":0})", "INVALID_ARGUMENT");
+  f.now += ai_maker::kLeaseMs;
+  f.core.tick(f.now);
+  f.open();
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input"})");
+}
+
 void pwm_contract() {
   Fixture f;
   f.open();
@@ -145,6 +225,33 @@ void pwm_contract() {
   require(reply["data"]["frequency_hz"] == 1000 && f.hardware.pwm[5] == 25, "fixed-frequency percentage PWM");
   f.error("pwm.write", R"({"pin":5,"duty":101})", "INVALID_ARGUMENT");
   f.error("pwm.write", R"({"pin":5,"duty":-1})", "INVALID_ARGUMENT");
+}
+
+void configurable_pwm_keeps_timer_budget_and_prior_output() {
+  Fixture f;
+  f.open();
+  const auto config = f.ok("gpio.setup", R"({"pin":4,"mode":"pwm","frequency_hz":25000})");
+  require(config["data"]["frequency_hz"] == 25000 && config["data"]["resolution_bits"] == 10, "report PWM timing");
+  f.ok("pwm.write", R"({"pin":4,"duty":30.5})");
+  require(f.hardware.pwm[4] == 30.5, "fractional duty reaches the driver");
+  f.error("pwm.write", R"({"pin":4,"duty":true})", "INVALID_ARGUMENT");
+  f.error("pwm.write", R"({"pin":4,"duty":"42"})", "INVALID_ARGUMENT");
+  f.error("pwm.write", R"({"pin":4,"duty":80,"pulse_us":1})", "INVALID_ARGUMENT");
+  f.error("pwm.write", R"({"pin":4,"pulse_us":41})", "INVALID_ARGUMENT");
+  f.error("gpio.setup", R"({"pin":4,"mode":"pwm","frequency_hz":100001})", "INVALID_ARGUMENT");
+  f.ok("gpio.setup", R"({"pin":5,"mode":"pwm","frequency_hz":25000})");
+  f.ok("gpio.setup", R"({"pin":6,"mode":"pwm","frequency_hz":100000})");
+  f.error("gpio.setup", R"({"pin":5,"mode":"pwm","frequency_hz":80000})", "RESOURCE_CONFLICT");
+  require(f.hardware.pwm[4] == 30.5, "validation preserves active channels");
+  f.ok("gpio.release", R"({"pin":6})");
+  f.ok("gpio.setup", R"({"pin":5,"mode":"pwm","frequency_hz":80000})");
+  require(f.hardware.pwm[4] == 30.5 && f.hardware.pwm[5] == 0, "reconfiguring one output leaves peer duty alone");
+  auto pulse = f.ok("pwm.write", R"({"pin":4,"pulse_us":40})");
+  require(f.hardware.pwm[4] == 100 && pulse["data"]["pulse_us"] == 40, "one full period is allowed");
+  f.now += ai_maker::kLeaseMs;
+  f.core.tick(f.now);
+  require(f.hardware.modes[4] == ai_maker::PinMode::Unset && f.hardware.modes[5] == ai_maker::PinMode::Unset,
+          "board lease releases extended PWM outputs");
 }
 
 void strict_numeric_json() {
@@ -478,7 +585,10 @@ int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests = {
       {"info_and_default_configuration", info_and_default_configuration}, {"session_ownership", session_ownership},
       {"gpio_modes_and_release", gpio_modes_and_release}, {"adc_and_pin_capabilities", adc_and_pin_capabilities},
+      {"extended_gpio_outputs", extended_gpio_outputs}, {"ultrasonic_measurement", ultrasonic_measurement},
+      {"peripheral_claims_survive_failed_cleanup", peripheral_claims_survive_failed_cleanup},
       {"pwm_contract", pwm_contract}, {"strict_numeric_json", strict_numeric_json},
+      {"configurable_pwm_keeps_timer_budget_and_prior_output", configurable_pwm_keeps_timer_budget_and_prior_output},
       {"servo_limits_and_no_feedback", servo_limits_and_no_feedback}, {"configured_servo_owns_pin", configured_servo_owns_pin},
       {"maintenance_survives_restart", maintenance_survives_restart}, {"configuration_requires_maintenance_and_revision", configuration_requires_maintenance_and_revision},
       {"invalid_configuration_is_transactional", invalid_configuration_is_transactional}, {"config_schema_and_types", config_schema_and_types},
