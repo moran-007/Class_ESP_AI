@@ -30,6 +30,9 @@ $installedLibraries = & $ArduinoCli lib list --format json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Cannot query Arduino libraries.' }
 $jsonLibrary = $installedLibraries.installed_libraries | Where-Object { $_.library.name -eq 'ArduinoJson' -and $_.library.version -eq '7.4.3' } | Select-Object -First 1
 if (!$jsonLibrary) { throw 'Install the verified ArduinoJson@7.4.3 library before building.' }
+$irremoteVersion = '4.7.1'
+$irremoteLibrary = $installedLibraries.installed_libraries | Where-Object { $_.library.name -eq 'IRremote' -and $_.library.version -eq $irremoteVersion } | Select-Object -First 1
+if (!$irremoteLibrary) { throw "Run arduino-cli lib install IRremote@$irremoteVersion before building." }
 $displayDependencies = [ordered]@{
     'Adafruit GFX Library' = '1.12.6'
     'Adafruit ST7735 and ST7789 Library' = '1.11.0'
@@ -50,6 +53,7 @@ $boardFlags = switch ($Board) {
     default { '' }
 }
 $compileArguments = @('compile', '--fqbn', $fqbn, '--build-path', $BuildDirectory, '--build-property', 'upload.maximum_size=3145728', '--build-property', "compiler.cpp.extra_flags=-DAI_MAKER_RGB_PIN=$BuiltinRgbPin -DAI_MAKER_SD_DMA_GUARD -fstack-usage$boardFlags", '--build-property', 'compiler.c.elf.extra_flags=-Wl,--wrap=sdmmc_host_check_buffer_alignment', '--library', $jsonLibrary.library.install_dir)
+$compileArguments += @('--library', $irremoteLibrary.library.install_dir)
 foreach ($directory in $displayLibraries) { $compileArguments += @('--library', $directory) }
 $compileArguments += (Join-Path $PSScriptRoot 'ai_maker_s3')
 & $ArduinoCli @compileArguments
@@ -91,6 +95,7 @@ $manifest = [ordered]@{
     fqbn = $fqbn
     core_version = '3.3.12'
     arduinojson_version = '7.4.3'
+    irremote_version = $irremoteVersion
     display_dependencies = $displayDependencies
     transport = $Transport
     wireless_role = 'runtime'

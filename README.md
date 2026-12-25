@@ -135,7 +135,7 @@ ai_maker/
 
 ## 硬件和构建基线
 
-已安装并用于验证的工具链：Arduino CLI 1.4.1、Arduino-ESP32 3.3.12、ArduinoJson 7.4.3；主机测试使用 C++17 编译器。Python 代码要求 3.11 或以上，本机测试使用 Python 3.14。
+已用于验证的工具链包括 Arduino CLI 1.4.1、Arduino-ESP32 3.3.12、ArduinoJson 7.4.3、IRremote 4.7.1 和 C++17 编译器。Python 代码要求 3.11 或以上，本机测试使用 Python 3.14。 [构建依赖安装](docs/固件安装与版本兼容.md#空白板或分区不同的板)
 
 构建目标为 ESP32-S3、16 MiB Flash、OPI PSRAM，使用 [自定义教学分区](docs/固件安装与版本兼容.md)。默认原生 USB，启用 Hardware CDC；UART 构建使用开发板 USB 转串口的 UART0。两种镜像的通信端点不同，不能仅按文件名混用。已有数据的板不要使用 Arduino 默认 Upload，以免写入项目 NVS。
 

@@ -12,6 +12,11 @@
 | [69_two_board_usb.py](69_two_board_usb.py) | 显式选择两个 USB 串口并行亮灯，报告电脑收到回执的时间差。无线见 [多设备联动](../../docs/开发指南.md#05-多设备联动)。 |
 | [70_camera_feedback.py](70_camera_feedback.py) | CAM → 电脑视觉 → 连续帧门控 → 短时 RGB 反馈，默认不联网。 |
 | [71_motor_encoder.py](71_motor_encoder.py) | `--read` 手转读正交编码器，`--motor` 才驱动接至独立驱动器的低压电机。 |
+| [72_output_guard.py](72_output_guard.py) | 外接低电流 LED，观察板端超时锁定安全状态。可用 `--pwm` 改测 PWM。 |
+| [73_adc_sampling.py](73_adc_sampling.py) | ADC 原始计数与板端 16 次采样校准 mV。 |
+| [74_gpio_edges_and_pulse.py](74_gpio_edges_and_pulse.py) | 上拉按键消抖和边沿队列，也可测一个完整高／低脉冲。 |
+| [75_ir_receiver.py](75_ir_receiver.py) | IRremote 接收解码并打印遥控器按键字段。 |
+| [76_ws2812_strip.py](76_ws2812_strip.py) | 外接 1～60 颗 WS2812，演示整条填色和逐像素帧。 |
 
 [62 板端音频自检](62_autonomous_hardware_test.py) 将 I²S 提示音的参数保存到 Program。重新上电后由板端播放。 [单板整套测试](../../离线硬件测试/README.md)
 

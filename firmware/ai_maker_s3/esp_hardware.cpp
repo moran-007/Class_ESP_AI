@@ -7,6 +7,7 @@
 #include <driver/gpio.h>
 #include <driver/ledc.h>
 #include <esp_adc/adc_oneshot.h>
+#include <esp_adc/adc_cali_scheme.h>
 
 #if !CONFIG_IDF_TARGET_ESP32S3
 #error "This hardware adapter targets ESP32-S3 only"
@@ -201,27 +202,56 @@ int EspHardware::measureEcho(int trigger_pin, int echo_pin, int timeout_us) {
   if (!writeDigital(trigger_pin, HIGH)) return -1;
   delayMicroseconds(10);
   if (!writeDigital(trigger_pin, LOW)) return -1;
-  const auto echo_us = pulseIn(echo_pin, HIGH, timeout_us);
-  return echo_us <= static_cast<unsigned long>(timeout_us) ? static_cast<int>(echo_us) : 0;
+  return measurePulse(echo_pin, HIGH, timeout_us);
 }
+
+int EspHardware::measurePulse(int pin, int level, int timeout_us) {
+  const auto width = pulseIn(pin, level, timeout_us);
+  return width <= static_cast<unsigned long>(timeout_us) ? static_cast<int>(width) : 0;
+}
+
 int EspHardware::readAdc(int pin) {
+  int raw = -1;
+  return readAdcSamples(pin, AdcAttenuation::Db12, false, &raw, 1) == AdcResult::Ok ? raw : -1;
+}
+
+AdcResult EspHardware::readAdcSamples(int pin, AdcAttenuation attenuation, bool millivolts,
+                                    int* readings, size_t count) {
   adc_unit_t unit;
   adc_channel_t channel;
-  if (adc_oneshot_io_to_channel(pin, &unit, &channel) != ESP_OK) return -1;
+  if (adc_oneshot_io_to_channel(pin, &unit, &channel) != ESP_OK) return AdcResult::Failed;
   adc_oneshot_unit_handle_t handle = nullptr;
   adc_oneshot_unit_init_cfg_t unit_config{};
   unit_config.unit_id = unit;
-  if (adc_oneshot_new_unit(&unit_config, &handle) != ESP_OK) return -1;
+  if (adc_oneshot_new_unit(&unit_config, &handle) != ESP_OK) return AdcResult::Failed;
   adc_oneshot_chan_cfg_t channel_config{};
-  channel_config.atten = ADC_ATTEN_DB_12;
+  switch (attenuation) {
+    case AdcAttenuation::Db0: channel_config.atten = ADC_ATTEN_DB_0; break;
+    case AdcAttenuation::Db2_5: channel_config.atten = ADC_ATTEN_DB_2_5; break;
+    case AdcAttenuation::Db6: channel_config.atten = ADC_ATTEN_DB_6; break;
+    case AdcAttenuation::Db12: channel_config.atten = ADC_ATTEN_DB_12; break;
+  }
   channel_config.bitwidth = ADC_BITWIDTH_12;
-  int raw = -1;
-  const bool configured = adc_oneshot_config_channel(handle, channel, &channel_config) == ESP_OK;
-  const bool read = configured && adc_oneshot_read(handle, channel, &raw) == ESP_OK;
-  const bool released = adc_oneshot_del_unit(handle) == ESP_OK;
+  AdcResult result = adc_oneshot_config_channel(handle, channel, &channel_config) == ESP_OK
+      ? AdcResult::Ok : AdcResult::Failed;
+  adc_cali_handle_t calibration = nullptr;
+  if (result == AdcResult::Ok && millivolts) {
+    const adc_cali_curve_fitting_config_t config{unit, channel, channel_config.atten, channel_config.bitwidth};
+    const esp_err_t status = adc_cali_create_scheme_curve_fitting(&config, &calibration);
+    if (status == ESP_ERR_NOT_SUPPORTED) result = AdcResult::CalibrationUnavailable;
+    else if (status != ESP_OK) result = AdcResult::Failed;
+  }
+  for (size_t i = 0; i < count && result == AdcResult::Ok; ++i) {
+    int raw;
+    if (adc_oneshot_read(handle, channel, &raw) != ESP_OK) result = AdcResult::Failed;
+    else if (!millivolts) readings[i] = raw;
+    else if (adc_cali_raw_to_voltage(calibration, raw, &readings[i]) != ESP_OK) result = AdcResult::Failed;
+  }
+  if (calibration && adc_cali_delete_scheme_curve_fitting(calibration) != ESP_OK) result = AdcResult::Failed;
+  if (adc_oneshot_del_unit(handle) != ESP_OK) result = AdcResult::Failed;
   // ADC can disable the digital input path. Restore the Core's plain-input mode.
-  pinMode(pin, INPUT);
-  return read && released ? raw : -1;
+  if (!configurePin(pin, PinMode::Input, 0)) result = AdcResult::Failed;
+  return result;
 }
 bool EspHardware::configurePwm(int pin, int frequency_hz, PwmTiming& timing) {
   const int bits = ledc_find_suitable_duty_resolution(getXtalFrequencyMhz() * 1000000U, frequency_hz);

@@ -203,30 +203,51 @@ except RequestTimeout as error:
 
 ### Robot.digital、Robot.analog 与 Robot.pwm
 
-GPIO参数是真正整数，通常拒绝bool、浮点、字符串。数字输出值为0/1；建议按钮状态用 `int(pressed)` 转换。模式在当前会话有效；退出释放。ADC候选1～20中仍要排除系统保留脚和其他外设占用。
+GPIO 参数使用整数。数字输出值为 0 或 1，按钮状态可用 `int(pressed)` 转换。未启用输出保护的引脚随会话结束释放。ADC 候选 1～20 中仍要排除系统保留脚和其他外设占用。
 
 | 接口 | 参数/返回/前提 |
 |---|---|
-| `digital.set(pin, mode="input", *, pull=None, initial=None)` | 支持 `input/input_pullup/input_pulldown/output/output_open_drain`。`mode="input"` 时可用 `pull="none"/"up"/"down"` 选择输入偏置。返回 `pin` 和实际 `mode`。 |
-| `digital.setup(pin, mode="input", *, pull=None, initial=None)` | `digital.set` 的别名 |
+| `digital.set(pin, mode="input", *, pull=None, initial=None, timeout_ms=None, safe_level=None, debounce_ms=None, edge=None)` | 支持 `input/input_pullup/input_pulldown/output/output_open_drain`。`mode="input"` 时可用 `pull="none"/"up"/"down"` 选择输入偏置。返回 `pin` 和实际 `mode`，启用输出保护时另含 `timeout_ms` 和 `safe_level`。 |
+| `digital.setup(...)` | `digital.set` 的别名 |
 | `digital.read(pin)` | int0/1；先配置；输出模式读的是最后指令值，不是电压测量 |
 | `digital.write(pin, value)` | 返回 `pin`、`value`；值为整数 `0/1`，适用于推挽和开漏。开漏 `0` 拉低，`1` 释放。 |
 | `digital.release(pin)` | dict；释放该脚运行模式，不删除外设持久映射 |
+| `digital.edges(pin, *, limit=8)` | 取走 1～8 个已接受边沿。dict 含 `pin`、`events`、累计 `dropped`，事件含 `edge`、`level`、`time_ms`。需先配置 `edge`。 |
+| `digital.pulse_in(pin, *, level=1, timeout_us=30000)` | 在已声明的数字输入脚上测量完整高／低脉冲。level 为整数 0 或 1，timeout_us 为整数 100～30000。返回整数微秒或 `None`。 |
 | `analog.set(pin)` / `analog.setup(pin)` | 配置ADC输入模式；ADC候选1～20，板端再检查保留和占用 |
-| `analog.read(pin)` | int原始12bit计数0～4095；未校准电压；须先配置input |
+| `analog.read(pin, *, samples=1, filter="mean", attenuation_db=None)` | 12 位原始计数 0～4095。先用 `analog.set()` 配置。 |
+| `analog.read_mv(pin, *, samples=1, filter="mean", attenuation_db=None)` | 使用 ESP32-S3 eFuse 校准，返回整数 mV。 |
 | `analog.write(pin, value)` | 抛UnsupportedCapability；当前不提供真正DAC模拟电压输出，不会伪装PWM |
-| `pwm.set(pin, *, frequency=None)` | 分配 PWM 并从 0% 开始。默认 1000 Hz；显式频率接受 `50～100000` 的整数 Hz，回执含 `requested_hz`、`frequency_hz`、`resolution_bits`。 |
+| `pwm.set(pin, *, frequency=None, timeout_ms=None, safe_level=None)` | 默认 1000 Hz、0%。显式频率接受 `50～100000` 的整数 Hz，回执含 `requested_hz`、`frequency_hz`、`resolution_bits`。启用输出保护时，初始占空比按 `safe_level` 配置。 |
 | `pwm.write(pin, duty)` / `pwm.set_duty(pin, duty)` | `duty` 为 `0～100` 的有限数值。旧固件使用整数。返回 `pin`、指令值 `duty`、`frequency_hz`。 |
 | `pwm.set_pulse_us(pin, pulse_us)` | 写入 `0～20000` 的整数微秒高电平时间，且须不超过当前周期。返回同上，另含 `pulse_us`。 |
-| `gpio.setup(pin, mode, *, initial=None)` | 通用入口；支持数字模式和 `pwm`，通过 `mode` 选择上下拉。 |
+| `gpio.setup(pin, mode, *, initial=None, timeout_ms=None, safe_level=None, debounce_ms=None, edge=None)` | 通用入口，支持数字模式和 `pwm`，通过 `mode` 选择上下拉。 |
 | `gpio.read(pin)` / `gpio.write(pin, value)` / `gpio.release(pin)` | 兼容旧数字操作，约束同digital |
-| `adc.read(pin)` | 兼容analog.read，返回原始计数 |
+| `adc.read(...)` / `adc.read_mv(...)` | 参数与对应 `analog` 方法相同。 |
 
 PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普通PWM。`list_pins`新增digital_input/digital_output/analog_input/analog_output/pwm_output，还要结合reserved和owner判断可用性；GPIO有ADC能力不等于现在可抢占。相关接线和边界见 [IO与音频说明](数字模拟IO与音频测试_V0.5.md)。
 
 <a id="4-舵机板载rgb"></a>
 
 `initial` 仅接受数字输出的整数 `0` 或 `1`，推挽默认 `0`，开漏默认 `1`。开漏外接 3.3V 上拉。使用开漏或 `initial` 需要当前源码 SDK 和声明 `gpio_extended_output=true` 的固件，否则抛 `UnsupportedCapability`。`pull` 会映射为原有模式，因此当前 SDK 可以对旧教学固件使用 `pull`。参数错误抛 `ValueError`，板端保留脚、冲突和配置失败返回 `DeviceError`。新增输出选项用于 USB 实时操作。[GPIO 示例](../examples/portable/65_gpio_modes.py)
+
+- `output_guard=true` 支持逐路 `timeout_ms` 50～6000 和 `safe_level` 0/1。超时或停止后，安全输出锁定并拒绝写入（`OUTPUT_GUARD_LATCHED`）。成功重新配置可解锁，主动释放、维护和新会话接管可释放引脚。PWM 的 0/1 对应 0%/100%。 [输出保护说明](开发指南.md#板端输出超时与安全电平)
+- `gpio_input_events=true` 支持 `debounce_ms` 0～1000，`edge` 为 `"rising"`、`"falling"` 或 `"both"`。板端主循环观察变化。边沿队列容量 8，满时覆盖最旧项。脉宽从物理输入读取，等待期间可能暂停主循环的其他工作。 [数字输入与测量说明](开发指南.md#输入消抖边沿和脉宽)
+- `adc_sampling=true` 支持 `samples` 1～64、`filter="mean"/"median"` 以及 `attenuation_db` 选 0、2.5、6 或 12，省略采用 12。均值与中值均取整数，遇 0.5 向上舍入。缺校准时回报 `ADC_CALIBRATION_UNAVAILABLE`。两种读取均要求普通输入，带消抖、边沿跟踪和上下拉的输入需先通过 `analog.set()` 重设。 [ADC 使用说明](开发指南.md#模拟读数)
+
+### Robot.ir 与 Robot.ws2812
+
+| 接口 | 参数、前提与返回 |
+|---|---|
+| `ir.set(pin)` | 独占一个空闲 GPIO，启用一路 IRremote 接收。需固件能力 `ir`。回执含 `configured`、`physical_verified`。 |
+| `ir.read()` | 取走一条帧，返回 `{"protocol": str, "address": int, "command": int, "repeat": bool}` 或 `None`。地址和命令为无符号 16 位，协议来自解码库。 |
+| `ir.release()` | 清空队列并释放驱动与引脚。成功回执 `released=True`。 |
+| `ws2812.set(pin, count, *, brightness=32)` | 声明一路 1～60 颗 800 kHz GRB 外接灯带。全局亮度 0～255，启用时清为空白。需固件能力 `ws2812`。 |
+| `ws2812.write(rgb)` | `bytes` 或 `bytearray`，每颗按 R、G、B 顺序共 3 字节，长度必须匹配 count。 |
+| `ws2812.fill(red, green, blue)` / `off()` | 全灯同色，各分量为整数 0～255。写入回执含 `written`（像素数）及 `physical_verified=False`。 |
+| `ws2812.release()` | 发送黑帧，释放 RMT 与引脚。失败报 `HARDWARE_ERROR` 并留有本次占用，可重试。 |
+
+固件功能限本地实时会话。缺能力抛 `UnsupportedCapability`，参数错误抛 `ValueError` 或由板端返回 `INVALID_ARGUMENT`，共用 GPIO 冲突返回 `RESOURCE_CONFLICT`。 [供电接线与示例](开发指南.md#红外遥控接收和外接-ws2812-灯带) · [分层验证记录](verification.md#输出保护输入采样与红外灯带)
 
 ### TRIG/ECHO 测距
 

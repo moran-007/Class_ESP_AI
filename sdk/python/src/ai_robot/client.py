@@ -28,7 +28,7 @@ from .camera import Camera, _DISPLAY_SPI_CLOCKS
 from .web import Web
 from .wireless import Wireless
 from .led_colors import _named_rgb, _rgb_channels
-from .peripherals import Encoder, I2c, Spi, Uart
+from .peripherals import Encoder, I2c, IrReceiver, Spi, Uart, Ws2812
 
 MAX_LINE = 4096
 PROTOCOL_VERSION = 1
@@ -102,6 +102,8 @@ class Robot:
         self.spi = Spi(self)
         self.uart = Uart(self)
         self.encoder = Encoder(self)
+        self.ir = IrReceiver(self)
+        self.ws2812 = Ws2812(self)
         self.servo = _Servo(self)
         self.led = _LED(self)
         self.config = _Config(self)
@@ -236,7 +238,7 @@ class Robot:
                         raise ProtocolError("成功响应必须包含 code=OK 和 data 对象")
                     self.program._commit_record_request(record_ticket)
                     return response["data"]
-        except (DeviceError, RequestTimeout, ProtocolError) as exc:
+        except (DeviceError, RequestTimeout, ProtocolError, UnsupportedCapability) as exc:
             self.program._record_failure(exc)
             raise
         except Exception as exc:
@@ -550,10 +552,26 @@ _DIGITAL_OUTPUT_MODES = ("output", "output_open_drain")
 _DIGITAL_MODES = (*_INPUT_MODES.values(), *_DIGITAL_OUTPUT_MODES)
 
 
+def _with_output_guard(robot, args, timeout_ms, safe_level):
+    if timeout_ms is None:
+        if safe_level is not None:
+            raise ValueError("safe_level 需要同时设置 timeout_ms")
+        return
+    if args["mode"] not in (*_DIGITAL_OUTPUT_MODES, "pwm"):
+        raise ValueError("timeout_ms 仅用于数字输出或 PWM")
+    args["timeout_ms"] = _integer(timeout_ms, "timeout_ms", 50, 6000)
+    if safe_level is not None:
+        args["safe_level"] = _integer(safe_level, "safe_level", 0, 1)
+    if robot._info.get("capabilities", {}).get("output_guard") is not True:
+        raise UnsupportedCapability("输出超时保护需要支持 output_guard 的固件")
+
+
 class _GPIO:
     def __init__(self, robot: Robot): self._robot = robot
 
-    def setup(self, pin: int, mode: str, *, initial: int | None = None) -> dict[str, Any]:
+    def setup(self, pin: int, mode: str, *, initial: int | None = None,
+              timeout_ms: int | None = None, safe_level: int | None = None,
+              debounce_ms: int | None = None, edge: str | None = None) -> dict[str, Any]:
         _integer(pin, "pin", 0, 48)
         if mode not in (*_DIGITAL_MODES, "pwm"):
             raise ValueError("mode 必须为 input/input_pullup/input_pulldown/output/output_open_drain/pwm")
@@ -566,7 +584,22 @@ class _GPIO:
             self._robot._info.get("capabilities", {}).get("gpio_extended_output") is not True
         ):
             raise UnsupportedCapability("开漏输出和 initial 参数需要支持 gpio_extended_output 的固件")
+        _with_output_guard(self._robot, args, timeout_ms, safe_level)
+        if debounce_ms is not None or edge is not None:
+            if mode not in _INPUT_MODES.values():
+                raise ValueError("debounce_ms 和 edge 仅用于数字输入")
+            if debounce_ms is not None:
+                args["debounce_ms"] = _integer(debounce_ms, "debounce_ms", 0, 1000)
+            if edge is not None:
+                if edge not in ("rising", "falling", "both"):
+                    raise ValueError('edge 必须为 "rising"、"falling" 或 "both"')
+                args["edge"] = edge
+            self._require_input_events()
         return self._robot._request("gpio.setup", args)
+
+    def _require_input_events(self) -> None:
+        if self._robot._info.get("capabilities", {}).get("gpio_input_events") is not True:
+            raise UnsupportedCapability("消抖、边沿和脉宽测量需要支持 gpio_input_events 的固件")
 
     def read(self, pin: int) -> int:
         return self._robot._request("gpio.read", {"pin": _integer(pin, "pin", 0, 48)})["value"]
@@ -581,9 +614,38 @@ class _GPIO:
 class _ADC:
     def __init__(self, robot: Robot): self._robot = robot
 
-    def read(self, pin: int) -> int:
-        """Return raw 12-bit counts, not calibrated volts."""
-        return self._robot._request("adc.read", {"pin": _integer(pin, "pin", 0, 48)})["raw"]
+    def read(self, pin: int, *, samples: int = 1, filter: str = "mean",
+             attenuation_db: float | None = None) -> int:
+        """Return raw 12-bit counts."""
+        return self._read(pin, samples, filter, attenuation_db, millivolts=False)
+
+    def read_mv(self, pin: int, *, samples: int = 1, filter: str = "mean",
+                attenuation_db: float | None = None) -> int:
+        """Return an eFuse-calibrated measurement in millivolts."""
+        return self._read(pin, samples, filter, attenuation_db, millivolts=True)
+
+    def _read(self, pin, samples, filter, attenuation_db, *, millivolts):
+        args = {"pin": _integer(pin, "pin", 0, 48)}
+        _integer(samples, "samples", 1, 64)
+        if filter not in ("mean", "median"):
+            raise ValueError('filter 必须为 "mean" 或 "median"')
+        if attenuation_db is not None and (
+            type(attenuation_db) not in (int, float) or attenuation_db not in (0, 2.5, 6, 12)
+        ):
+            raise ValueError("attenuation_db 必须为 0、2.5、6 或 12")
+        extended = millivolts or samples != 1 or filter != "mean" or attenuation_db is not None
+        if extended:
+            if self._robot._info.get("capabilities", {}).get("adc_sampling") is not True:
+                raise UnsupportedCapability("ADC 多次采样和校准电压需要支持 adc_sampling 的固件")
+            args.update(samples=samples, filter=filter)
+            if attenuation_db is not None:
+                args["attenuation_db"] = attenuation_db
+        reply = self._robot._request("adc.read_mv" if millivolts else "adc.read", args)
+        value = reply.get("mv" if millivolts else "raw")
+        if (type(value) is not int or not 0 <= value <= (5000 if millivolts else 4095)
+                or (millivolts and reply.get("calibrated") is not True)):
+            raise ProtocolError("ADC 采样回执无效")
+        return value
 
 
 class _Digital:
@@ -591,7 +653,8 @@ class _Digital:
     def __init__(self, robot: Robot): self._robot = robot
 
     def set(self, pin: int, mode: str = "input", *, pull: str | None = None,
-            initial: int | None = None) -> dict[str, Any]:
+            initial: int | None = None, timeout_ms: int | None = None, safe_level: int | None = None,
+            debounce_ms: int | None = None, edge: str | None = None) -> dict[str, Any]:
         """Configure a digital input or output for the current session."""
         if pull is not None:
             if mode != "input" or not isinstance(pull, str) or pull not in _INPUT_MODES:
@@ -599,7 +662,8 @@ class _Digital:
             mode = _INPUT_MODES[pull]
         if mode not in _DIGITAL_MODES:
             raise ValueError("digital 只支持数字模式，PWM 请用 robot.pwm.set")
-        return self._robot.gpio.setup(pin, mode, initial=initial)
+        return self._robot.gpio.setup(pin, mode, initial=initial, timeout_ms=timeout_ms, safe_level=safe_level,
+                                      debounce_ms=debounce_ms, edge=edge)
 
     setup = set
 
@@ -608,6 +672,31 @@ class _Digital:
     def write(self, pin: int, value: int) -> dict[str, Any]: return self._robot.gpio.write(pin, value)
 
     def release(self, pin: int) -> dict[str, Any]: return self._robot.gpio.release(pin)
+
+    def edges(self, pin: int, *, limit: int = 8) -> dict[str, Any]:
+        """Drain up to eight accepted transitions and report the cumulative lost count."""
+        args = {"pin": _integer(pin, "pin", 0, 48), "limit": _integer(limit, "limit", 1, 8)}
+        self._robot.gpio._require_input_events()
+        reply = self._robot._request("gpio.edges", args)
+        events, dropped = reply.get("events"), reply.get("dropped")
+        if not isinstance(events, list) or len(events) > limit or type(dropped) is not int or not 0 <= dropped <= 0xffffffff:
+            raise ProtocolError("GPIO 边沿回执无效")
+        for event in events:
+            if (not isinstance(event, dict) or type(event.get("level")) is not int or event["level"] not in (0, 1)
+                    or event.get("edge") != ("rising" if event["level"] else "falling")
+                    or type(event.get("time_ms")) is not int or not 0 <= event["time_ms"] <= 0xffffffff):
+                raise ProtocolError("GPIO 边沿事件无效")
+        return reply
+
+    def pulse_in(self, pin: int, *, level: int = 1, timeout_us: int = 30000) -> int | None:
+        """Return a complete pulse width in microseconds, or None on timeout."""
+        args = {"pin": _integer(pin, "pin", 0, 48), "level": _integer(level, "level", 0, 1),
+                "timeout_us": _integer(timeout_us, "timeout_us", 100, 30000)}
+        self._robot.gpio._require_input_events()
+        width = self._robot._request("gpio.pulse_in", args).get("pulse_us")
+        if type(width) is not int or not 0 <= width <= timeout_us:
+            raise ProtocolError("GPIO 脉宽回执无效")
+        return width or None
 
 
 class _Analog:
@@ -620,7 +709,13 @@ class _Analog:
 
     def setup(self, pin: int) -> dict[str, Any]: return self.set(pin)
 
-    def read(self, pin: int) -> int: return self._robot.adc.read(pin)
+    def read(self, pin: int, *, samples: int = 1, filter: str = "mean",
+             attenuation_db: float | None = None) -> int:
+        return self._robot.adc.read(pin, samples=samples, filter=filter, attenuation_db=attenuation_db)
+
+    def read_mv(self, pin: int, *, samples: int = 1, filter: str = "mean",
+                attenuation_db: float | None = None) -> int:
+        return self._robot.adc.read_mv(pin, samples=samples, filter=filter, attenuation_db=attenuation_db)
 
     def write(self, pin: int, value) -> None:
         raise UnsupportedCapability('当前ESP32-S3教学板没有已接入的真正模拟电压/DAC输出；PWM是脉宽占空比，不等同于模拟电压。请用robot.pwm.set/write或外接DAC驱动')
@@ -633,14 +728,17 @@ class _PWM:
         if self._robot._info.get("capabilities", {}).get("pwm_configurable") is not True:
             raise UnsupportedCapability("PWM 频率、小数占空比和脉宽需要支持 pwm_configurable 的固件")
 
-    def set(self, pin: int, *, frequency: int | None = None) -> dict[str, Any]:
-        """Configure PWM at 1 kHz by default and start with zero duty."""
+    def set(self, pin: int, *, frequency: int | None = None, timeout_ms: int | None = None,
+            safe_level: int | None = None) -> dict[str, Any]:
+        """Configure PWM at 1 kHz by default, optionally with an output guard."""
         if frequency is None:
-            return self._robot.gpio.setup(pin, "pwm")
+            return self._robot.gpio.setup(pin, "pwm", timeout_ms=timeout_ms, safe_level=safe_level)
         _integer(pin, "pin", 0, 48)
         _integer(frequency, "frequency", 50, 100000)
         self._require_configurable()
-        return self._robot._request("gpio.setup", {"pin": pin, "mode": "pwm", "frequency_hz": frequency})
+        args = {"pin": pin, "mode": "pwm", "frequency_hz": frequency}
+        _with_output_guard(self._robot, args, timeout_ms, safe_level)
+        return self._robot._request("gpio.setup", args)
 
     def write(self, pin: int, duty: int | float) -> dict[str, Any]:
         """Write a duty-cycle percentage from 0 to 100."""

@@ -20,6 +20,7 @@ namespace ai_maker {
 
 inline constexpr char kUnifiedFirmwareVersion[] = "0.12.0-dev.21";
 constexpr uint32_t kLeaseMs = 6000;
+constexpr uint32_t kMinOutputTimeoutMs = 50;
 constexpr size_t kMaxLine = 4096;
 constexpr size_t kMaxStateBytes = 4096;
 constexpr size_t kMaxServos = 4;
@@ -33,6 +34,10 @@ constexpr size_t kBacklightPwmChannel = 3;
 constexpr int kBuiltinRgbPin = AI_MAKER_RGB_PIN;
 static_assert(kBuiltinRgbPin == 38 || kBuiltinRgbPin == 48, "Select a verified RGB board variant");
 enum class PinMode { Unset, Input, InputPullup, InputPulldown, Output, Pwm, OutputOpenDrain };
+enum class AdcAttenuation { Db0, Db2_5, Db6, Db12 };
+enum class AdcResult { Ok, Failed, CalibrationUnavailable };
+constexpr size_t kMaxAdcSamples = 64;
+constexpr size_t kGpioEdgeCapacity = 8;
 
 struct PwmTiming {
   int frequency_hz = 0;
@@ -89,7 +94,9 @@ class Hardware {
   virtual bool writeDigital(int pin, int value) = 0;
   virtual int readDigital(int pin) = 0;
   virtual int measureEcho(int trigger_pin, int echo_pin, int timeout_us) = 0;
+  virtual int measurePulse(int, int, int) { return -1; }
   virtual int readAdc(int pin) = 0;
+  virtual AdcResult readAdcSamples(int, AdcAttenuation, bool, int*, size_t) { return AdcResult::Failed; }
   virtual bool configurePwm(int pin, int frequency_hz, PwmTiming& timing) = 0;
   virtual bool writePwm(int pin, double duty, int resolution_bits) = 0;
   virtual int backlightChannelPwmPin() const = 0;
@@ -102,6 +109,8 @@ class Hardware {
   }
   virtual bool readEncoder(int&) { return false; }
   virtual bool clearEncoder() { return false; }
+  virtual void pollIrReceiver() {}
+  virtual bool readIrFrame(IrFrame&) { return false; }
   virtual bool writeLed(int, int, int) { return false; }
   virtual bool beginDisplay(const DisplaySpec&) { return false; }
   virtual bool fillDisplay(uint16_t) { return false; }
@@ -230,6 +239,31 @@ class DeviceCore {
     double duty = 0;
   };
   std::array<PwmState, 49> pwm_{};
+  struct OutputGuard {
+    uint32_t timeout_ms = 0;
+    uint32_t updated_ms = 0;
+    int safe_level = 0;
+    bool tripped = false;
+    bool fault = false;
+  };
+  std::array<OutputGuard, 49> output_guards_{};
+  struct InputWatch {
+    struct Edge {
+      uint32_t time_ms = 0;
+      int level = 0;
+    };
+    uint32_t changed_ms = 0;
+    uint32_t dropped = 0;
+    uint16_t debounce_ms = 0;
+    uint8_t edge_mask = 0;
+    uint8_t head = 0;
+    uint8_t length = 0;
+    int stable = 0;
+    int pending = 0;
+    std::array<Edge, kGpioEdgeCapacity> edges{};
+    bool active() const { return debounce_ms != 0 || edge_mask != 0; }
+  };
+  std::array<InputWatch, 49> input_watches_{};
   struct PeripheralState {
     PeripheralSpec spec;
     bool claimed = false;
@@ -376,11 +410,17 @@ class DeviceCore {
   bool dispatchPeripheral(const std::string& op, JsonObjectConst args, JsonDocument& response);
   bool releasePeripheral(PeripheralKind kind);
   bool releasePeripherals();
-  void writePwm(int pin, JsonObjectConst args, JsonDocument& response);
+  void writePwm(int pin, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);
+  void checkOutputGuards(uint32_t now_ms);
+  bool tripOutputGuard(int pin);
+  bool sampleGpioInput(int pin, uint32_t now_ms);
+  void readGpioEdges(int pin, JsonObjectConst args, JsonDocument& response);
+  void measureGpioPulse(int pin, JsonObjectConst args, JsonDocument& response);
+  void readAdc(int pin, JsonObjectConst args, bool millivolts, JsonDocument& response);
   bool pwmFrequencyAvailable(int pin, int frequency_hz) const;
   void releaseGpio(int pin);
   void dispatchRestore(JsonObjectConst args, JsonDocument& response);
-  bool stopOutputs();
+  bool stopOutputs(bool keep_safe_outputs = false);
   ServoSpec* findServo(const std::string& name);
   const ServoSpec* servoForPin(int pin) const;
   const ServoSpec* savedServo(const std::string& name) const;

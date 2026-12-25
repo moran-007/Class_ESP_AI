@@ -27,10 +27,20 @@ class FakeHardware : public ai_maker::Hardware {
   size_t digital_writes = 0;
   size_t led_writes = 0;
   int adc_value = 1234;
+  ai_maker::AdcResult adc_status = ai_maker::AdcResult::Ok;
+  ai_maker::AdcAttenuation adc_attenuation = ai_maker::AdcAttenuation::Db12;
+  std::vector<int> adc_samples;
+  std::vector<int> adc_mv_samples;
+  int pulse_width_us = 580;
+  int measured_pulse_level = -1;
   int echo_us = 5800;
   int encoder_count = 0;
   bool peripheral_start_ok = true, peripheral_stop_ok = true;
   std::string uart_buffer;
+  std::string strip_rgb;
+  ai_maker::IrFrame ir_frame;
+  uint32_t clock_ms = 0;
+  uint32_t ir_poll_duration_ms = 0;
   size_t echo_measurements = 0;
   std::array<int, 3> led{};
   std::array<int, 49> digital{};
@@ -97,6 +107,18 @@ class FakeHardware : public ai_maker::Hardware {
     return echo_us <= timeout_us ? echo_us : 0;
   }
   int readAdc(int) override { return adc_value; }
+  ai_maker::AdcResult readAdcSamples(int pin, ai_maker::AdcAttenuation attenuation, bool millivolts,
+                                    int* result, size_t count) override {
+    adc_attenuation = attenuation;
+    if (adc_status != ai_maker::AdcResult::Ok) return adc_status;
+    const auto& source = millivolts ? adc_mv_samples : adc_samples;
+    for (size_t i = 0; i < count; ++i) result[i] = i < source.size() ? source[i] : (millivolts ? 900 : readAdc(pin));
+    return ai_maker::AdcResult::Ok;
+  }
+  int measurePulse(int, int level, int timeout_us) override {
+    measured_pulse_level = level;
+    return pulse_width_us <= timeout_us ? pulse_width_us : 0;
+  }
   bool configurePwm(int pin, int frequency_hz, ai_maker::PwmTiming& timing) override {
     if (!output_ok) return false;
     for (int& assigned : pwm_pins) {
@@ -127,6 +149,8 @@ class FakeHardware : public ai_maker::Hardware {
   bool stopPeripheral(ai_maker::PeripheralKind kind, const ai_maker::PeripheralSpec&) override {
     if (!peripheral_stop_ok) return false;
     if (kind == ai_maker::PeripheralKind::Uart) uart_buffer.clear();
+    if (kind == ai_maker::PeripheralKind::Ir) ir_frame = {};
+    if (kind == ai_maker::PeripheralKind::Ws2812) strip_rgb.clear();
     if (kind == ai_maker::PeripheralKind::Encoder) encoder_count = 0;
     return true;
   }
@@ -134,6 +158,7 @@ class FakeHardware : public ai_maker::Hardware {
       const ai_maker::PeripheralTransfer& transfer, std::string& received) override {
     if (kind == ai_maker::PeripheralKind::I2c) received.assign(transfer.receive, static_cast<char>(transfer.address));
     if (kind == ai_maker::PeripheralKind::Spi) received = transfer.transmit;
+    if (kind == ai_maker::PeripheralKind::Ws2812) strip_rgb = transfer.transmit;
     if (kind == ai_maker::PeripheralKind::Uart) {
       uart_buffer += transfer.transmit;
       received = uart_buffer.substr(0, transfer.receive);
@@ -141,6 +166,14 @@ class FakeHardware : public ai_maker::Hardware {
     }
     return ai_maker::TransferResult::Ok;
   }
+  bool readIrFrame(ai_maker::IrFrame& frame) override {
+    if (!ir_frame.protocol) return false;
+    frame = ir_frame;
+    ir_frame = {};
+    return true;
+  }
+  void pollIrReceiver() override { clock_ms += ir_poll_duration_ms; }
+  uint32_t monotonicMs() const override { return clock_ms; }
   bool readEncoder(int& count) override { count = encoder_count; return true; }
   bool clearEncoder() override { encoder_count = 0; return true; }
   bool writeLed(int red, int green, int blue) override {

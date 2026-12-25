@@ -1,8 +1,9 @@
-"""Session-scoped buses and quadrature counter for the local teaching board."""
+"""Session-scoped peripherals for the local teaching board."""
 
 from .errors import ProtocolError, UnsupportedCapability
 
 MAX_BYTES = 64
+MAX_WS2812_PIXELS = 60
 
 
 def _integer(value, label, low, high):
@@ -114,3 +115,48 @@ class Encoder(_Peripheral):
 
     def clear(self):
         return self._request("clear")
+
+
+class IrReceiver(_Peripheral):
+    def __init__(self, robot):
+        super().__init__(robot, "ir")
+
+    def set(self, pin):
+        return self._setup({"pin": pin})
+
+    def read(self):
+        reply = self._request("read")
+        if "frame" not in reply:
+            raise ProtocolError("红外解码回执缺少 frame")
+        frame = reply["frame"]
+        if frame is None:
+            return None
+        if (not isinstance(frame, dict) or not isinstance(frame.get("protocol"), str) or not frame["protocol"]
+                or type(frame.get("address")) is not int or not 0 <= frame["address"] <= 0xffff
+                or type(frame.get("command")) is not int or not 0 <= frame["command"] <= 0xffff
+                or type(frame.get("repeat")) is not bool):
+            raise ProtocolError("红外解码回执无效")
+        return frame
+
+
+class Ws2812(_Peripheral):
+    def __init__(self, robot):
+        super().__init__(robot, "ws2812")
+
+    def set(self, pin, count, *, brightness=32):
+        return self._setup({"pin": pin}, count=_integer(count, "count", 1, MAX_WS2812_PIXELS),
+                           brightness=_integer(brightness, "brightness", 0, 255))
+
+    def write(self, rgb):
+        """Send a full frame of packed R, G, B bytes in pixel order."""
+        if (not isinstance(rgb, (bytes, bytearray))
+                or not 3 <= len(rgb) <= 3 * MAX_WS2812_PIXELS or len(rgb) % 3):
+            raise ValueError("rgb 必须为完整的 RGB 字节序列，每颗灯 3 字节")
+        return self._request("write", {"rgb": list(rgb)})
+
+    def fill(self, red, green, blue):
+        rgb = [_integer(value, "RGB 分量", 0, 255) for value in (red, green, blue)]
+        return self._request("fill", {"rgb": rgb})
+
+    def off(self):
+        return self.fill(0, 0, 0)

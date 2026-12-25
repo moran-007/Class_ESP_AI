@@ -46,3 +46,38 @@ class PeripheralsTests(unittest.TestCase):
         robot.encoder.clear()
         robot.encoder.release()
         robot.digital.set(4, pull="up")
+
+    def test_output_guard_is_exposed_and_explicit_setup_rearms(self):
+        robot = self.robot
+        status = robot.digital.set(4, "output", initial=1, timeout_ms=1000, safe_level=0)
+        self.assertEqual((status["timeout_ms"], status["safe_level"]), (1000, 0))
+        robot.pwm.set(5, frequency=25000, timeout_ms=1000, safe_level=1)
+        robot.pwm.write(5, 30.5)
+        robot.stop()
+        self.assertEqual(robot.digital.read(4), 0)
+        with self.assertRaises(DeviceError) as latched:
+            robot.pwm.write(5, 50)
+        self.assertEqual(latched.exception.code, "OUTPUT_GUARD_LATCHED")
+        robot.digital.set(4, "output", timeout_ms=1000)
+        robot.digital.write(4, 1)
+        self.assertEqual(robot.digital.read(4), 1)
+
+    def test_analog_sampling_input_and_optical_peripherals(self):
+        robot = self.robot
+        robot.analog.set(4)
+        self.assertEqual(robot.analog.read(4), 1234)
+        self.assertEqual(robot.analog.read(4, samples=16, filter="median"), 1234)
+        self.assertEqual(robot.analog.read_mv(4, samples=4, attenuation_db=2.5), 900)
+        robot.digital.set(4, pull="up", debounce_ms=20, edge="both")
+        self.assertEqual(robot.digital.edges(4)["events"], [])
+        self.assertEqual(robot.digital.pulse_in(4, level=0), 580)
+        self.assertIsNone(robot.digital.pulse_in(4, timeout_us=100))
+        robot.ir.set(5)
+        self.assertIsNone(robot.ir.read())
+        robot.ws2812.set(6, 2)
+        self.assertEqual(robot.ws2812.write(bytes((255, 0, 0, 0, 0, 255)))["written"], 2)
+        self.assertFalse(robot.ws2812.off()["physical_verified"])
+        robot.ws2812.release()
+        robot.ir.release()
+        robot.digital.set(5)
+        robot.digital.set(6)

@@ -64,6 +64,138 @@ struct Fixture {
   }
 };
 
+void board_output_guard() {
+  Fixture f;
+  f.open();
+  require(f.ok("device.info")["data"]["capabilities"]["output_guard"] == true, "advertise output guard");
+  f.error("gpio.setup", R"({"pin":4,"mode":"input","timeout_ms":100})", "INVALID_ARGUMENT");
+  f.error("gpio.setup", R"({"pin":4,"mode":"output","safe_level":1})", "INVALID_ARGUMENT");
+  f.error("gpio.setup", R"({"pin":4,"mode":"output","timeout_ms":true})", "INVALID_ARGUMENT");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output","timeout_ms":100,"initial":1})");
+  f.ok("gpio.setup", R"({"pin":5,"mode":"pwm","timeout_ms":100,"safe_level":1})");
+  require(f.hardware.digital[4] == 1 && f.hardware.pwm[5] == 100, "initialize both outputs");
+  f.now += 50;
+  f.ok("pwm.write", R"({"pin":5,"duty":31.5})");
+  f.now += 49;
+  f.ok("session.heartbeat");
+  require(f.hardware.digital[4] == 1 && f.hardware.pwm[5] == 31.5, "before first deadline");
+  ++f.now;
+  f.ok("session.heartbeat");
+  require(f.hardware.digital[4] == 0 && f.hardware.pwm[5] == 31.5, "heartbeat does not renew GPIO; PWM write does");
+  f.error("gpio.write", R"({"pin":4,"value":1})", "OUTPUT_GUARD_LATCHED");
+  f.now += 50;
+  f.core.tick(f.now);
+  require(f.hardware.pwm[5] == 100, "PWM safe high at its own deadline");
+  f.error("pwm.write", R"({"pin":5,"duty":20})", "OUTPUT_GUARD_LATCHED");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output","timeout_ms":100,"safe_level":1,"initial":0})");
+  require(f.hardware.digital[4] == 0, "explicit setup re-arms the output");
+  f.ok("session.close");
+  require(f.hardware.digital[4] == 1 && f.hardware.pwm[5] == 100, "safe state is held after close");
+  f.open();
+  require(f.hardware.modes[4] == ai_maker::PinMode::Unset, "next session starts clean");
+
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output_open_drain","timeout_ms":50,"initial":0})");
+  f.now += ai_maker::kLeaseMs;
+  f.core.tick(f.now);
+  require(f.hardware.modes[4] == ai_maker::PinMode::OutputOpenDrain && f.hardware.digital[4] == 1,
+          "lease expiry holds the released open-drain state");
+  f.open();
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output","timeout_ms":50,"initial":1})");
+  f.hardware.output_ok = false;
+  f.now += 50;
+  const auto status = f.ok("device.status");
+  require(f.hardware.modes[4] == ai_maker::PinMode::Unset &&
+          status["data"]["gpio"][0]["output_fault"] == true, "failed safe write releases the driver and reports fault");
+}
+
+void gpio_events_and_pulse() {
+  Fixture f;
+  f.open();
+  f.hardware.digital[4] = 1;
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input_pullup","debounce_ms":20,"edge":"both"})");
+  require(f.ok("gpio.edges", R"({"pin":4})")["data"]["events"].size() == 0, "initial level is not an edge");
+  f.hardware.digital[4] = 0;
+  f.core.tick(++f.now);
+  f.hardware.digital[4] = 1;
+  f.core.tick(++f.now);
+  f.hardware.digital[4] = 0;
+  f.core.tick(++f.now);
+  f.now += 19;
+  require(f.ok("gpio.read", R"({"pin":4})")["data"]["value"] == 1, "ignore bounce and observe stable level");
+  ++f.now;
+  require(f.ok("gpio.read", R"({"pin":4})")["data"]["value"] == 0, "accept settled input");
+  auto falling = f.ok("gpio.edges", R"({"pin":4,"limit":1})");
+  require(falling["data"]["events"][0]["edge"] == "falling" &&
+          falling["data"]["events"][0]["time_ms"] == f.now, "accepted edge includes timestamp");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input","edge":"rising"})");
+  for (int i = 0; i < 20; ++i) {
+    f.hardware.digital[4] = (i % 2 == 0);
+    f.core.tick(++f.now);
+  }
+  const auto edges = f.ok("gpio.edges", R"({"pin":4})");
+  require(edges["data"]["events"].size() == 8 && edges["data"]["dropped"] == 2, "queue holds newest eight rising edges");
+  f.error("adc.read", R"({"pin":4})", "INVALID_ARGUMENT");
+  const auto pulse = f.ok("gpio.pulse_in", R"({"pin":4,"level":0,"timeout_us":600})");
+  require(pulse["data"]["pulse_us"] == 580 && f.hardware.measured_pulse_level == 0, "measure low pulse");
+  require(f.ok("gpio.pulse_in", R"({"pin":4,"level":1,"timeout_us":100})")["data"]["pulse_us"] == 0, "no complete pulse");
+  f.ok("gpio.release", R"({"pin":4})");
+  f.error("gpio.edges", R"({"pin":4})", "INVALID_ARGUMENT");
+}
+
+void output_guard_rechecks_after_foreground_work() {
+  Fixture f;
+  f.open();
+  f.ok("ir.setup", R"({"pin":5})");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output","timeout_ms":50,"initial":1})");
+  f.now += 45;
+  f.hardware.ir_poll_duration_ms = 10;
+  f.error("gpio.write", R"({"pin":4,"value":1})", "OUTPUT_GUARD_LATCHED");
+  require(f.hardware.digital[4] == 0, "foreground work cannot renew the output after its deadline");
+}
+
+void adc_sampling_and_calibration() {
+  Fixture f;
+  f.open();
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input"})");
+  f.hardware.adc_samples = {500, 100, 3900, 1000};
+  f.hardware.adc_mv_samples = {110, 109, 102, 115};
+  require(f.ok("adc.read", R"({"pin":4})")["data"]["raw"] == 1234, "legacy raw read");
+  require(f.ok("adc.read", R"({"pin":4,"samples":4})")["data"]["raw"] == 1375, "sample mean");
+  const auto median = f.ok("adc.read", R"({"pin":4,"samples":4,"filter":"median","attenuation_db":2.5})");
+  require(median["data"]["raw"] == 750 && f.hardware.adc_attenuation == ai_maker::AdcAttenuation::Db2_5, "median and attenuation");
+  const auto mv = f.ok("adc.read_mv", R"({"pin":4,"samples":4,"attenuation_db":6})");
+  require(mv["data"]["mv"] == 109 && mv["data"]["calibrated"] == true, "mean of calibrated millivolts");
+  f.error("adc.read", R"({"pin":4,"samples":65})", "INVALID_ARGUMENT");
+  f.error("adc.read_mv", R"({"pin":4,"attenuation_db":11})", "INVALID_ARGUMENT");
+  f.hardware.adc_status = ai_maker::AdcResult::CalibrationUnavailable;
+  f.error("adc.read_mv", R"({"pin":4})", "ADC_CALIBRATION_UNAVAILABLE");
+}
+
+void ir_and_external_strip() {
+  Fixture f;
+  f.open();
+  f.ok("ir.setup", R"({"pin":4})");
+  f.error("ws2812.setup", R"({"pin":4,"count":3,"brightness":32})", "RESOURCE_CONFLICT");
+  f.error("ws2812.setup", R"({"pin":5,"count":61,"brightness":32})", "INVALID_ARGUMENT");
+  f.ok("ws2812.setup", R"({"pin":5,"count":3,"brightness":32})");
+  f.error("gpio.setup", R"({"pin":5,"mode":"output"})", "RESOURCE_CONFLICT");
+  require(f.ok("ir.read")["data"]["frame"].isNull(), "empty IR queue");
+  f.hardware.ir_frame = {"NEC", 1, 42, true};
+  const auto frame = f.ok("ir.read");
+  require(frame["data"]["frame"]["protocol"] == "NEC" && frame["data"]["frame"]["command"] == 42 &&
+          frame["data"]["frame"]["repeat"] == true, "decoded IR command and repeat");
+  f.error("ws2812.write", R"({"rgb":[32,1,0]})", "INVALID_ARGUMENT");
+  f.ok("ws2812.fill", R"({"rgb":[32,1,0]})");
+  require(f.hardware.strip_rgb == std::string("\x20\x01\x00\x20\x01\x00\x20\x01\x00", 9), "full packed RGB frame");
+  f.hardware.peripheral_stop_ok = false;
+  f.error("ws2812.release", "{}", "HARDWARE_ERROR");
+  f.error("gpio.setup", R"({"pin":5,"mode":"output"})", "RESOURCE_CONFLICT");
+  f.hardware.peripheral_stop_ok = true;
+  f.ok("outputs.stop");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"output"})");
+  f.ok("gpio.setup", R"({"pin":5,"mode":"output"})");
+}
+
 std::string configArgs(const std::string& list, unsigned revision = 0) {
   return "{\"expected_revision\":" + std::to_string(revision) +
          ",\"config\":{\"schema_version\":1,\"servos\":" + list + "}}";
@@ -583,6 +715,9 @@ void protocol_strings_reject_nul_and_excessive_length() {
 
 int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests = {
+      {"board_output_guard", board_output_guard}, {"gpio_events_and_pulse", gpio_events_and_pulse},
+      {"output_guard_rechecks_after_foreground_work", output_guard_rechecks_after_foreground_work},
+      {"adc_sampling_and_calibration", adc_sampling_and_calibration}, {"ir_and_external_strip", ir_and_external_strip},
       {"info_and_default_configuration", info_and_default_configuration}, {"session_ownership", session_ownership},
       {"gpio_modes_and_release", gpio_modes_and_release}, {"adc_and_pin_capabilities", adc_and_pin_capabilities},
       {"extended_gpio_outputs", extended_gpio_outputs}, {"ultrasonic_measurement", ultrasonic_measurement},

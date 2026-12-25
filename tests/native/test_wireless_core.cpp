@@ -131,6 +131,12 @@ int main() {
         "UNSUPPORTED_CAPABILITY", "wireless gateway preserves the default PWM setup contract");
   check(remoteCall(master, "pwm.write", R"({"pin":12,"duty":30.5})")["code"] ==
         "UNSUPPORTED_CAPABILITY", "wireless gateway rejects fractional duty before forwarding");
+  check(remoteCall(master, "gpio.setup", R"({"pin":12,"mode":"pwm","timeout_ms":50})")["code"] ==
+        "UNSUPPORTED_CAPABILITY", "wireless gateway rejects local output guard parameters");
+  check(remoteCall(master, "gpio.setup", R"({"pin":12,"mode":"input","edge":"both"})")["code"] ==
+        "UNSUPPORTED_CAPABILITY", "wireless gateway rejects GPIO edge configuration");
+  check(remoteCall(master, "adc.read", R"({"pin":4,"samples":4})")["code"] ==
+        "UNSUPPORTED_CAPABILITY", "wireless gateway rejects local ADC sampling parameters");
   check(remoteCall(master, "device.info")["data"]["response"]["data"]["boot_id"] == "native-test-boot",
         "remote identity comes from remote core");
   check(remoteCall(master, "session.open")["data"]["response"]["ok"] == true, "remote session opens");

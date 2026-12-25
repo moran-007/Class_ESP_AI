@@ -29,6 +29,10 @@ bool EspHardware::startPeripheral(PeripheralKind kind, const PeripheralSpec& spe
       return Serial1 && attached(pins[0], ESP32_BUS_TYPE_UART_TX) && attached(pins[1], ESP32_BUS_TYPE_UART_RX);
     case PeripheralKind::Encoder:
       return encoder_.begin(pins[0], pins[1], spec.rate);
+    case PeripheralKind::Ir:
+      return configurePin(pins[0], PinMode::Input, 0) && ir_receiver_.begin(pins[0]);
+    case PeripheralKind::Ws2812:
+      return ws2812_.begin(pins[0], spec.pixel_count, static_cast<uint8_t>(spec.brightness));
   }
   return false;
 }
@@ -47,6 +51,12 @@ bool EspHardware::stopPeripheral(PeripheralKind kind, const PeripheralSpec& spec
       break;
     case PeripheralKind::Encoder:
       if (!encoder_.end()) return false;
+      break;
+    case PeripheralKind::Ir:
+      if (!ir_receiver_.end()) return false;
+      break;
+    case PeripheralKind::Ws2812:
+      if (!ws2812_.end()) return false;
       break;
   }
   bool released = true;
@@ -98,7 +108,11 @@ TransferResult EspHardware::transferPeripheral(PeripheralKind kind, const Periph
         received.push_back(static_cast<char>(byte));
       }
       return TransferResult::Ok;
+    case PeripheralKind::Ws2812:
+      return length == 3 * static_cast<size_t>(spec.pixel_count) && ws2812_.write(bytes, spec.pixel_count)
+          ? TransferResult::Ok : TransferResult::Failed;
     case PeripheralKind::Encoder:
+    case PeripheralKind::Ir:
       return TransferResult::Failed;
   }
   return TransferResult::Failed;

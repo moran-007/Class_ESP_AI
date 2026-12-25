@@ -12,6 +12,10 @@
 
 ESP32-S3 使用 GPIO Matrix/IO MUX 路由内部外设信号；这不改变 PCB 外部连接。`list_pins()` 中 `owner=""` 仅表示固件没有记录软件占用，不能证明电气上空闲，也不能识别板上焊接了什么。参见 [Espressif GPIO 说明](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html)。
 
+## 外接红外接收和 WS2812
+
+`robot.ir` 占用一个接收模块的 OUT 引脚与一路采样定时器。`robot.ws2812` 占用一路 RMT TX DMA 和一个 DIN 数据引脚。先查实际 PCB，再用 `list_pins()` 查运行态占用。保留的板载 RGB、BOOT、USB 以及正在使用的屏幕、SD、音频或摄像头引脚仍受原有检查。灯带清理失败时保留占用，直到成功释放。 [接线、参数和独立例程](开发指南.md#红外遥控接收和外接-ws2812-灯带)
+
 ## 当前 PCB 的固定信号
 
 测试基线来自参考项目 `fixed_robot_sd_20261028/esp32_multi_mic_device/hardware_pins.h`。不同 PCB 应另存一份经过核对的信号表，不把本表推广成所有 ESP32-S3 板的默认接线。

@@ -169,6 +169,24 @@ class WirelessSDKTests(unittest.TestCase):
             self.assertEqual(wire.remote.requests[-1]["op"], "session.close")
             self.assertFalse(wire.remote.closed)  # Tunnel owns no second serial port.
 
+    def test_local_io_rejection_keeps_the_wireless_node_alive(self):
+        def advertise_local_io(request, result):
+            if request["op"] == "device.info":
+                result["data"]["capabilities"].update(gpio_input_events=True, adc_sampling=True)
+            return result
+
+        robot, wire = self.connect(WirelessWire(remote_mutate=advertise_local_io))
+        with robot.wireless.node() as node:
+            for operation in (lambda: node.digital.edges(4), lambda: node.digital.pulse_in(4),
+                              lambda: node.analog.read_mv(4)):
+                with self.assertRaises(UnsupportedCapability):
+                    operation()
+            node.digital.set(12, "output")
+            node.digital.write(12, 1)
+            self.assertEqual(node.digital.read(12), 1)
+            self.assertFalse({"gpio.edges", "gpio.pulse_in", "adc.read_mv"} &
+                             {request["op"] for request in wire.remote.requests})
+
     def test_only_one_node_can_own_the_peer_until_closed(self):
         robot, _ = self.connect()
         first = robot.wireless.node()

@@ -7,6 +7,8 @@
 #include "board_sd.h"
 #include "board_wireless.h"
 #include "board_encoder.h"
+#include "board_ir_receiver.h"
+#include "board_ws2812.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #if defined(AI_MAKER_CAM_BOARD) || defined(AI_MAKER_UNIFIED_BOARD)
@@ -38,7 +40,9 @@ class EspHardware final : public Hardware {
   bool writeDigital(int pin, int value) override;
   int readDigital(int pin) override;
   int measureEcho(int trigger_pin, int echo_pin, int timeout_us) override;
+  int measurePulse(int pin, int level, int timeout_us) override;
   int readAdc(int pin) override;
+  AdcResult readAdcSamples(int pin, AdcAttenuation attenuation, bool millivolts, int* readings, size_t count) override;
   bool configurePwm(int pin, int frequency_hz, PwmTiming& timing) override;
   bool writePwm(int pin, double duty, int resolution_bits) override;
   int backlightChannelPwmPin() const override { return channels_[kBacklightPwmChannel]; }
@@ -50,6 +54,8 @@ class EspHardware final : public Hardware {
                                     const PeripheralTransfer& transfer, std::string& received) override;
   bool readEncoder(int& count) override { return encoder_.read(count); }
   bool clearEncoder() override { return encoder_.clear(); }
+  void pollIrReceiver() override { ir_receiver_.tick(); }
+  bool readIrFrame(IrFrame& frame) override { return ir_receiver_.read(frame); }
   bool writeLed(int red, int green, int blue) override;
   bool beginDisplay(const DisplaySpec& spec) override { return display_.begin(spec); }
   bool rotationDisplay(int value) override { return display_.rotation(value); }
@@ -299,6 +305,8 @@ class EspHardware final : public Hardware {
 #endif
   BoardWireless wireless_;
   BoardEncoder encoder_;
+  BoardIrReceiver ir_receiver_;
+  BoardWs2812 ws2812_;
   SPIClass peripheral_spi_{HSPI};
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
   bool attach(int pin, bool servo, int frequency_hz, int resolution_bits);

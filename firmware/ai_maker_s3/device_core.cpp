@@ -176,7 +176,14 @@ void DeviceCore::begin() {
   if (!maintenance_ && !program_boot_pending_) resumeDefaultPage();
   // Restoring a mapping never attaches LEDC or moves a servo.
 }
-bool DeviceCore::stopOutputs() {
+bool DeviceCore::stopOutputs(bool keep_safe_outputs) {
+  bool guarded_outputs_stopped = true;
+  if (keep_safe_outputs) {
+    for (size_t pin = 0; pin < output_guards_.size(); ++pin) {
+      if (output_guards_[pin].timeout_ms && !tripOutputGuard(static_cast<int>(pin)))
+        guarded_outputs_stopped = false;
+    }
+  }
   if (kUnifiedBoard) {
     stopVoiceAssistant();
     hardware_.enableDashboardCamera(false);
@@ -220,7 +227,7 @@ bool DeviceCore::stopOutputs() {
   }
   if (!camera_web_active_ && led_driver_ok_) camera_web_green_ = false;
   for (size_t pin = 0; pin < modes_.size(); ++pin) {
-    if (modes_[pin] == PinMode::Unset) continue;
+    if (modes_[pin] == PinMode::Unset || (keep_safe_outputs && output_guards_[pin].timeout_ms)) continue;
     releaseGpio(static_cast<int>(pin));
   }
   for (size_t i = 0; i < servo_count_; ++i) {
@@ -229,18 +236,22 @@ bool DeviceCore::stopOutputs() {
     servo.active = false;
   }
   const bool indicator_stopped = applyWirelessIndicator();
-  const bool stopped = led_driver_ok_ && display_stopped && audio_stopped && sd_stopped &&
+  const bool stopped = guarded_outputs_stopped && led_driver_ok_ && display_stopped && audio_stopped && sd_stopped &&
                        camera_stopped && indicator_stopped && peripherals_stopped;
   if (stopped) restoreProgramConfiguration();
   return stopped;
 }
 void DeviceCore::tick(uint32_t now_ms) {
+  checkOutputGuards(now_ms);
   if (!session_.empty() && static_cast<uint32_t>(now_ms - last_seen_ms_) >= kLeaseMs) {
-    const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
+    const bool stopped = stopOutputs(true); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};  // Even failed cleanup cannot transfer session audio ownership.
     if (stopped) { clearSessionConfiguration(); resumeDefaultPage(); }
   }
   if (reset_pending_) return;
+  if (peripherals_[static_cast<size_t>(PeripheralKind::Ir)].ready) hardware_.pollIrReceiver();
+  for (size_t pin = 0; pin < input_watches_.size(); ++pin)
+    if (input_watches_[pin].active()) sampleGpioInput(static_cast<int>(pin), now_ms);
   tickProgram(now_ms);
   if (program_running_ && program_.schema_version == 2 && !renderProgramPage())
     failProgram("Program page rendering failed");
@@ -478,9 +489,8 @@ std::string DeviceCore::stateBlob(bool maintenance, uint32_t revision,
   std::string text; serializeJson(state, text); return text;
 }
 std::string DeviceCore::process(const std::string& line, uint32_t now_ms) {
-  const auto tick_started = hardware_.monotonicMs();
+  const auto started = hardware_.monotonicMs();
   tick(now_ms);
-  now_ms += hardware_.monotonicMs() - tick_started;
   JsonDocument request, response;
   response["kind"] = "response"; response["protocol_version"] = 1;
   response["request_id"] = ""; response["ok"] = true; response["code"] = "OK";
@@ -495,8 +505,13 @@ std::string DeviceCore::process(const std::string& line, uint32_t now_ms) {
       fail(response, "INVALID_REQUEST", "kind, request_id, op and args are required");
     } else if (!integer(request["protocol_version"]) || request["protocol_version"].as<int>() != 1) {
       fail(response, "PROTOCOL_MISMATCH", "Only protocol version 1 is supported");
-    } else dispatch(request.as<JsonObjectConst>(), response, now_ms);
+    } else {
+      const auto dispatch_ms = now_ms + (hardware_.monotonicMs() - started);
+      checkOutputGuards(dispatch_ms);
+      dispatch(request.as<JsonObjectConst>(), response, dispatch_ms);
+    }
   }
+  checkOutputGuards(now_ms + (hardware_.monotonicMs() - started));
   std::string text; serializeJson(response, text); return text;
 }
 void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint32_t now_ms) {
@@ -536,6 +551,9 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["digital_input"] = true; caps["digital_output"] = true;
     caps["gpio_extended_output"] = true; caps["ultrasonic"] = true;
     caps["pwm_configurable"] = true;
+    caps["output_guard"] = true;
+    caps["adc_sampling"] = true;
+    caps["gpio_input_events"] = true;
     writePeripheralCapabilities(caps);
     caps["analog_input"] = true; caps["analog_output"] = false; caps["pwm_output"] = true;
     caps["pin_pagination"] = true;
@@ -620,6 +638,11 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
         item["resolution_bits"] = pwm.timing.resolution_bits;
       } else {
         item["value"] = values_[pin];
+      }
+      if (output_guards_[pin].tripped) item["safe_latched"] = true;
+      if (output_guards_[pin].fault) {
+        item["output_fault"] = true;
+        item["value"] = nullptr;
       }
     }
     auto servos = data["servos"].to<JsonArray>();
@@ -718,7 +741,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     return dispatchWireless(op, args, response);
   if (op == "wireless.indicator.configure") return dispatchWireless(op, args, response);
   if (op == "session.close") {
-    const bool stopped = stopOutputs(); session_.clear(); clearPageUpload(); clearAudioSession();
+    const bool stopped = stopOutputs(true); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};
     if (!stopped) return fail(response, "HARDWARE_ERROR", "Session closed; output cleanup failed, check device.status");
     clearSessionConfiguration();
@@ -726,7 +749,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     data["closed"] = true; return;
   }
   if (op == "outputs.stop") {
-    if (!stopOutputs()) return fail(response, "HARDWARE_ERROR", "Output cleanup failed, check device.status");
+    if (!stopOutputs(true)) return fail(response, "HARDWARE_ERROR", "Output cleanup failed, check device.status");
     data["stopped"] = true; return;
   }
   if (op == "maintenance.enter") {
@@ -837,7 +860,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     data["state"] = "commanded"; data["angle"] = angle; data["position_verified"] = false; return;
   }
   const bool pinOperation = op == "gpio.setup" || op == "gpio.read" || op == "gpio.write" ||
-      op == "gpio.release" || op == "adc.read" || op == "pwm.write";
+      op == "gpio.release" || op == "adc.read" || op == "adc.read_mv" || op == "pwm.write" ||
+      op == "gpio.edges" || op == "gpio.pulse_in";
   if (!pinOperation) return fail(response, "UNSUPPORTED_OPERATION", "This firmware does not implement that operation");
   if (!integer(args["pin"])) return fail(response, "INVALID_ARGUMENT", "pin must be an integer");
   const int pin = args["pin"].as<int>();
@@ -858,7 +882,40 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     else if (mode == "output_open_drain") next = PinMode::OutputOpenDrain;
     else if (mode == "pwm") next = PinMode::Pwm;
     else return fail(response, "INVALID_ARGUMENT", "Unsupported GPIO mode");
-    int initial = next == PinMode::OutputOpenDrain ? 1 : 0;
+    InputWatch watch;
+    if (!args["debounce_ms"].isUnbound() || !args["edge"].isUnbound()) {
+      if (next != PinMode::Input && next != PinMode::InputPullup && next != PinMode::InputPulldown)
+        return fail(response, "INVALID_ARGUMENT", "debounce_ms and edge require a digital input");
+      if (!args["debounce_ms"].isUnbound()) {
+        if (!integer(args["debounce_ms"]) || args["debounce_ms"].as<int>() < 0 ||
+            args["debounce_ms"].as<int>() > 1000)
+          return fail(response, "INVALID_ARGUMENT", "debounce_ms must be an integer from 0 to 1000");
+        watch.debounce_ms = args["debounce_ms"];
+      }
+      if (!args["edge"].isUnbound()) {
+        if (args["edge"] == "rising") watch.edge_mask = 1;
+        else if (args["edge"] == "falling") watch.edge_mask = 2;
+        else if (args["edge"] == "both") watch.edge_mask = 3;
+        else return fail(response, "INVALID_ARGUMENT", "edge must be rising, falling or both");
+      }
+    }
+    OutputGuard guard;
+    guard.safe_level = next == PinMode::OutputOpenDrain ? 1 : 0;
+    if (!args["safe_level"].isUnbound()) {
+      if (!integer(args["safe_level"]) || args["safe_level"].as<int>() < 0 || args["safe_level"].as<int>() > 1)
+        return fail(response, "INVALID_ARGUMENT", "safe_level must be integer 0 or 1");
+      guard.safe_level = args["safe_level"];
+    }
+    if (!args["timeout_ms"].isUnbound()) {
+      if ((!digitalOutput(next) && next != PinMode::Pwm) || !args["timeout_ms"].is<uint32_t>() ||
+          args["timeout_ms"].is<bool>() || args["timeout_ms"].as<uint32_t>() < kMinOutputTimeoutMs ||
+          args["timeout_ms"].as<uint32_t>() > kLeaseMs)
+        return fail(response, "INVALID_ARGUMENT", "timeout_ms requires output or PWM and a timeout of 50 to 6000 ms");
+      guard.timeout_ms = args["timeout_ms"];
+    } else if (!args["safe_level"].isUnbound()) {
+      return fail(response, "INVALID_ARGUMENT", "safe_level requires timeout_ms");
+    }
+    int initial = guard.safe_level;
     if (!args["initial"].isUnbound()) {
       if (!digitalOutput(next) || !integer(args["initial"]) || args["initial"].as<int>() < 0 || args["initial"].as<int>() > 1)
         return fail(response, "INVALID_ARGUMENT", "initial must be integer 0 or 1 and requires digital output mode");
@@ -881,14 +938,16 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
       if (!pwmFrequencyAvailable(pin, frequency_hz))
         return fail(response, "RESOURCE_CONFLICT", "At most two PWM frequencies other than 50 and 1000 Hz can run together");
     }
+    const auto setup_started = hardware_.monotonicMs();
     if (modes_[pin] != PinMode::Unset) releaseGpio(pin);
     if (next == PinMode::Pwm) {
       PwmTiming timing;
-      if (!hardware_.configurePwm(pin, frequency_hz, timing)) {
+      if (!hardware_.configurePwm(pin, frequency_hz, timing) ||
+          (guard.safe_level != 0 && !hardware_.writePwm(pin, 100, timing.resolution_bits))) {
         releaseGpio(pin);
         return fail(response, "HARDWARE_ERROR", "PWM could not be configured");
       }
-      pwm_[pin] = {frequency_hz, timing, 0};
+      pwm_[pin] = {frequency_hz, timing, 100.0 * guard.safe_level};
       if (custom_frequency) {
         data["requested_hz"] = frequency_hz;
         data["frequency_hz"] = timing.frequency_hz;
@@ -898,6 +957,22 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
       releaseGpio(pin);
       return fail(response, "HARDWARE_ERROR", "GPIO could not be configured");
     }
+    if (watch.active()) {
+      const int level = hardware_.readDigital(pin);
+      if (level != 0 && level != 1) {
+        releaseGpio(pin);
+        return fail(response, "HARDWARE_ERROR", "Could not read initial GPIO level");
+      }
+      watch.stable = watch.pending = level;
+      watch.changed_ms = now_ms;
+    }
+    input_watches_[pin] = watch;
+    if (guard.timeout_ms) {
+      guard.updated_ms = now_ms + (hardware_.monotonicMs() - setup_started);
+      data["timeout_ms"] = guard.timeout_ms;
+      data["safe_level"] = guard.safe_level;
+    }
+    output_guards_[pin] = guard;
     modes_[pin] = next; values_[pin] = initial; data["pin"] = pin; data["mode"] = mode; return;
   }
   if (op == "gpio.release") {
@@ -905,32 +980,36 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     data["pin"] = pin; data["released"] = true; return;
   }
   if (modes_[pin] == PinMode::Unset) return fail(response, "INVALID_ARGUMENT", "Call gpio.setup first");
-  if (op == "adc.read") {
-    if (!adcPin(pin)) return fail(response, "PIN_CAPABILITY_MISMATCH", "GPIO has no usable ADC channel");
-    if (modes_[pin] != PinMode::Input) return fail(response, "INVALID_ARGUMENT", "ADC requires plain input without pulls");
-    const int raw = hardware_.readAdc(pin);
-    if (raw < 0 || raw > 4095) return fail(response, "HARDWARE_ERROR", "ADC reading failed");
-    data["pin"] = pin; data["raw"] = raw; data["bits"] = 12; return;
-  }
+  if (op == "adc.read" || op == "adc.read_mv") return readAdc(pin, args, op == "adc.read_mv", response);
+  if (op == "gpio.edges") return readGpioEdges(pin, args, response);
+  if (op == "gpio.pulse_in") return measureGpioPulse(pin, args, response);
   if (op == "gpio.read") {
+    if (output_guards_[pin].fault) return fail(response, "HARDWARE_ERROR", "Safe output could not be driven");
     if (modes_[pin] == PinMode::Pwm) return fail(response, "INVALID_ARGUMENT", "Read PWM duty from device.status");
     const bool commanded = digitalOutput(modes_[pin]);
-    const int value = commanded ? values_[pin] : hardware_.readDigital(pin);
+    const int value = commanded ? values_[pin] :
+        (input_watches_[pin].active() ?
+          (sampleGpioInput(pin, now_ms) ? input_watches_[pin].stable : -1) : hardware_.readDigital(pin));
     if (value != 0 && value != 1) return fail(response, "HARDWARE_ERROR", "Digital input read failed");
     data["pin"] = pin; data["value"] = value; data["source"] = commanded ? "commanded" : "input"; return;
   }
   if (op == "gpio.write") {
     if (!digitalOutput(modes_[pin])) return fail(response, "INVALID_ARGUMENT", "GPIO is not configured as digital output");
+    auto& guard = output_guards_[pin];
+    if (guard.tripped) return fail(response, "OUTPUT_GUARD_LATCHED", "Call gpio.setup to re-arm the output");
     if (!integer(args["value"]) || args["value"].as<int>() < 0 || args["value"].as<int>() > 1)
       return fail(response, "INVALID_ARGUMENT", "value must be integer 0 or 1");
     const int value = args["value"].as<int>();
+    const auto write_started = hardware_.monotonicMs();
     if (!hardware_.writeDigital(pin, value)) {
-      releaseGpio(pin);
+      if (guard.timeout_ms) tripOutputGuard(pin);
+      else releaseGpio(pin);
       return fail(response, "HARDWARE_ERROR", "Digital output failed");
     }
+    if (guard.timeout_ms) guard.updated_ms = now_ms + (hardware_.monotonicMs() - write_started);
     values_[pin] = value; data["pin"] = pin; data["value"] = value; return;
   }
-  writePwm(pin, args, response);
+  writePwm(pin, args, response, now_ms);
 }
 
 void DeviceCore::releaseGpio(int pin) {
@@ -938,6 +1017,161 @@ void DeviceCore::releaseGpio(int pin) {
   modes_[pin] = PinMode::Unset;
   values_[pin] = 0;
   pwm_[pin] = {};
+  output_guards_[pin] = {};
+  input_watches_[pin] = {};
+}
+
+void DeviceCore::checkOutputGuards(uint32_t now_ms) {
+  for (size_t pin = 0; pin < output_guards_.size(); ++pin) {
+    const auto& guard = output_guards_[pin];
+    if (guard.timeout_ms && !guard.tripped && now_ms - guard.updated_ms >= guard.timeout_ms)
+      tripOutputGuard(static_cast<int>(pin));
+  }
+}
+
+bool DeviceCore::tripOutputGuard(int pin) {
+  auto& guard = output_guards_[pin];
+  if (guard.tripped) return !guard.fault;
+  guard.tripped = true;
+  bool ok;
+  if (modes_[pin] == PinMode::Pwm) {
+    auto& pwm = pwm_[pin];
+    const double duty = 100.0 * guard.safe_level;
+    ok = hardware_.writePwm(pin, duty, pwm.timing.resolution_bits);
+    if (ok) pwm.duty = duty;
+  } else {
+    ok = hardware_.writeDigital(pin, guard.safe_level);
+    if (ok) values_[pin] = guard.safe_level;
+  }
+  if (!ok) hardware_.releasePin(pin);
+  guard.fault = !ok;
+  return ok;
+}
+
+bool DeviceCore::sampleGpioInput(int pin, uint32_t now_ms) {
+  auto& watch = input_watches_[pin];
+  const int level = hardware_.readDigital(pin);
+  if (level != 0 && level != 1) {
+    watch.pending = watch.stable;
+    return false;
+  }
+  if (level != watch.pending) {
+    watch.pending = level;
+    watch.changed_ms = now_ms;
+  }
+  if (level == watch.stable || now_ms - watch.changed_ms < watch.debounce_ms) return true;
+  watch.stable = level;
+  if (!(watch.edge_mask & (level ? 1 : 2))) return true;
+  if (watch.length == kGpioEdgeCapacity) {
+    watch.head = (watch.head + 1) % kGpioEdgeCapacity;
+    --watch.length;
+    if (watch.dropped < std::numeric_limits<uint32_t>::max()) ++watch.dropped;
+  }
+  const auto slot = (watch.head + watch.length) % kGpioEdgeCapacity;
+  watch.edges[slot] = {now_ms, level};
+  ++watch.length;
+  return true;
+}
+
+void DeviceCore::readGpioEdges(int pin, JsonObjectConst args, JsonDocument& response) {
+  auto& watch = input_watches_[pin];
+  int limit = kGpioEdgeCapacity;
+  if (!onlyKeys(args, {"pin", "limit"}))
+    return fail(response, "INVALID_ARGUMENT", "Expected pin and optional limit");
+  if (!args["limit"].isUnbound()) {
+    if (!integer(args["limit"]) || args["limit"].as<int>() < 1 ||
+        args["limit"].as<int>() > static_cast<int>(kGpioEdgeCapacity))
+      return fail(response, "INVALID_ARGUMENT", "limit must be an integer from 1 to 8");
+    limit = args["limit"];
+  }
+  if (!watch.edge_mask) return fail(response, "INVALID_ARGUMENT", "Configure edge detection first");
+  auto data = response["data"].as<JsonObject>();
+  auto events = data["events"].to<JsonArray>();
+  const int count = std::min<int>(watch.length, limit);
+  for (int i = 0; i < count; ++i) {
+    const auto& edge = watch.edges[watch.head];
+    auto event = events.add<JsonObject>();
+    event["edge"] = edge.level ? "rising" : "falling";
+    event["level"] = edge.level; event["time_ms"] = edge.time_ms;
+    watch.head = (watch.head + 1) % kGpioEdgeCapacity;
+  }
+  watch.length -= count;
+  data["pin"] = pin; data["dropped"] = watch.dropped;
+}
+
+void DeviceCore::measureGpioPulse(int pin, JsonObjectConst args, JsonDocument& response) {
+  if (!onlyKeys(args, {"pin", "level", "timeout_us"}) || !integer(args["level"]) || !integer(args["timeout_us"]))
+    return fail(response, "INVALID_ARGUMENT", "Expected integer level and timeout_us");
+  const int level = args["level"], timeout_us = args["timeout_us"];
+  if ((level != 0 && level != 1) || timeout_us < 100 || timeout_us > 30000)
+    return fail(response, "INVALID_ARGUMENT", "level must be 0 or 1 and timeout_us within 100 to 30000");
+  const auto mode = modes_[pin];
+  if (mode != PinMode::Input && mode != PinMode::InputPullup && mode != PinMode::InputPulldown)
+    return fail(response, "INVALID_ARGUMENT", "Pulse measurement requires a digital input");
+  const int pulse = hardware_.measurePulse(pin, level, timeout_us);
+  if (pulse < 0 || pulse > timeout_us) return fail(response, "HARDWARE_ERROR", "Pulse measurement failed");
+  auto data = response["data"].as<JsonObject>();
+  data["pin"] = pin; data["pulse_us"] = pulse;
+}
+
+void DeviceCore::readAdc(int pin, JsonObjectConst args, bool millivolts, JsonDocument& response) {
+  if (!adcPin(pin)) return fail(response, "PIN_CAPABILITY_MISMATCH", "GPIO has no usable ADC channel");
+  if (modes_[pin] != PinMode::Input || input_watches_[pin].active())
+    return fail(response, "INVALID_ARGUMENT", "ADC requires plain input without pulls, debounce or edge tracking");
+  auto data = response["data"].as<JsonObject>();
+  if (!millivolts && args.size() == 1) {
+    const int value = hardware_.readAdc(pin);
+    if (value < 0 || value > 4095) return fail(response, "HARDWARE_ERROR", "ADC reading failed");
+    data["pin"] = pin; data["raw"] = value; data["bits"] = 12;
+    return;
+  }
+  if (!onlyKeys(args, {"pin", "samples", "filter", "attenuation_db"}))
+    return fail(response, "INVALID_ARGUMENT", "Unknown ADC argument");
+  int count = 1;
+  bool median = false;
+  AdcAttenuation attenuation = AdcAttenuation::Db12;
+  if (!args["samples"].isUnbound()) {
+    if (!integer(args["samples"]) || args["samples"].as<int>() < 1 ||
+        args["samples"].as<int>() > static_cast<int>(kMaxAdcSamples))
+      return fail(response, "INVALID_ARGUMENT", "samples must be an integer from 1 to 64");
+    count = args["samples"];
+  }
+  if (!args["filter"].isUnbound()) {
+    if (args["filter"] == "median") median = true;
+    else if (args["filter"] != "mean") return fail(response, "INVALID_ARGUMENT", "filter must be mean or median");
+  }
+  if (!args["attenuation_db"].isUnbound()) {
+    const auto attenuation_arg = args["attenuation_db"];
+    if (!attenuation_arg.is<double>() || attenuation_arg.is<bool>())
+      return fail(response, "INVALID_ARGUMENT", "attenuation_db must be a number");
+    const double db = attenuation_arg.as<double>();
+    if (db == 0) attenuation = AdcAttenuation::Db0;
+    else if (db == 2.5) attenuation = AdcAttenuation::Db2_5;
+    else if (db == 6) attenuation = AdcAttenuation::Db6;
+    else if (db != 12) return fail(response, "INVALID_ARGUMENT", "attenuation_db must be 0, 2.5, 6 or 12");
+  }
+  std::array<int, kMaxAdcSamples> readings{};
+  const auto status = hardware_.readAdcSamples(pin, attenuation, millivolts, readings.data(), count);
+  if (status == AdcResult::CalibrationUnavailable)
+    return fail(response, "ADC_CALIBRATION_UNAVAILABLE", "This channel has no usable eFuse ADC calibration");
+  if (status != AdcResult::Ok) return fail(response, "HARDWARE_ERROR", "ADC sampling failed");
+  int sum = 0;
+  for (int i = 0; i < count; ++i) {
+    if (readings[i] < 0 || readings[i] > (millivolts ? 5000 : 4095))
+      return fail(response, "HARDWARE_ERROR", "Invalid ADC sample");
+    sum += readings[i];
+  }
+  int value = (sum + count / 2) / count;
+  if (median) {
+    std::sort(readings.begin(), readings.begin() + count);
+    value = (readings[(count - 1) / 2] + readings[count / 2] + 1) / 2;
+  }
+  data["pin"] = pin; data["samples"] = count;
+  if (millivolts) {
+    data["mv"] = value; data["calibrated"] = true;
+  } else {
+    data["raw"] = value; data["bits"] = 12;
+  }
 }
 
 bool DeviceCore::pwmFrequencyAvailable(int pin, int frequency_hz) const {
@@ -955,8 +1189,10 @@ bool DeviceCore::pwmFrequencyAvailable(int pin, int frequency_hz) const {
   return true;
 }
 
-void DeviceCore::writePwm(int pin, JsonObjectConst args, JsonDocument& response) {
+void DeviceCore::writePwm(int pin, JsonObjectConst args, JsonDocument& response, uint32_t now_ms) {
   if (modes_[pin] != PinMode::Pwm) return fail(response, "INVALID_ARGUMENT", "GPIO is not configured as PWM");
+  auto& guard = output_guards_[pin];
+  if (guard.tripped) return fail(response, "OUTPUT_GUARD_LATCHED", "Call gpio.setup to re-arm the output");
   auto& pwm = pwm_[pin];
   auto data = response["data"].as<JsonObject>();
   const bool by_pulse = !args["pulse_us"].isUnbound();
@@ -975,11 +1211,14 @@ void DeviceCore::writePwm(int pin, JsonObjectConst args, JsonDocument& response)
     if (!args["duty"].is<double>() || !std::isfinite(duty) || duty < 0 || duty > 100)
       return fail(response, "INVALID_ARGUMENT", "duty must be a number from 0 to 100");
   }
+  const auto write_started = hardware_.monotonicMs();
   if (!hardware_.writePwm(pin, duty, pwm.timing.resolution_bits)) {
-    releaseGpio(pin);
+    if (guard.timeout_ms) tripOutputGuard(pin);
+    else releaseGpio(pin);
     return fail(response, "HARDWARE_ERROR", "PWM output failed");
   }
   pwm.duty = duty;
+  if (guard.timeout_ms) guard.updated_ms = now_ms + (hardware_.monotonicMs() - write_started);
   data["pin"] = pin; data["duty"] = duty; data["frequency_hz"] = pwm.timing.frequency_hz;
 }
 DisplaySpec DeviceCore::effectiveDisplaySpec() const {

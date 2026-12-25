@@ -372,7 +372,7 @@ void DeviceCore::dispatchWireless(const std::string& op, JsonObjectConst args, J
   if (!wirelessAllowedOperation(remote_op))
     return reject(response, "UNSUPPORTED_OPERATION", "Wireless permits identity, session, LED, GPIO/ADC/PWM and runtime screen/page commands only");
   if (wirelessRequestsLocalIoExtension(remote_op, request["args"].as<JsonObjectConst>()))
-    return reject(response, "UNSUPPORTED_CAPABILITY", "Extended GPIO and PWM parameters require local USB");
+    return reject(response, "UNSUPPORTED_CAPABILITY", "Extended GPIO, ADC and PWM parameters require local USB");
   if (remote_op == "adc.read" && request["args"]["pin"].is<int>() &&
       (request["args"]["pin"].as<int>() < 1 || request["args"]["pin"].as<int>() > 10))
     return reject(response, "UNSUPPORTED_CAPABILITY", "Wireless v1 ADC is limited to ADC1 GPIO1..10");

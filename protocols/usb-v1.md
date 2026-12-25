@@ -24,13 +24,43 @@
 
 `pwm.write` 选择 `duty` 或 `pulse_us`。`duty` 为有限的 JSON 数值（含小数），范围 0～100。`pulse_us` 为 0～20000 的整数，且须满足 `pulse_us * frequency_hz <= 1000000`。板端以定时器频率换算高电平占空比。响应中的 `duty` 表示写入指令，`pulse_us` 只在脉宽写入回执中出现。整数占空比的旧请求及回执保留。
 
-最多四路普通 PWM，GPIO 背光占固定一路。50 Hz 舵机与 1 kHz 背光预留各自定时器配置，普通 PWM 在这两个频率之外最多同时申请两种频率。同频通道可共享定时器；各通道独立写占空比。通道或频率超预算返回 `RESOURCE_CONFLICT`。参数和容量检查先于驱动重配。底层配置失败时释放受影响的目标脚并回报 `HARDWARE_ERROR`。停止、关闭会话、进入维护、会话到期均释放 PWM。扩展字段用于实时请求，Program 仍使用原有操作合同。
+最多四路普通 PWM，GPIO 背光占固定一路。50 Hz 舵机与 1 kHz 背光预留各自定时器配置，普通 PWM 在这两个频率之外最多同时申请两种频率。同频通道可共享定时器，各通道独立写占空比。通道或频率超预算返回 `RESOURCE_CONFLICT`。参数和容量检查先于驱动重配。底层配置失败时释放受影响的目标脚并回报 `HARDWARE_ERROR`。未选输出保护时，停止、关闭会话、进入维护、会话到期均释放 PWM。扩展字段用于实时请求，Program 沿用原有操作。
 
 ## 超声波测距与 GPIO 输出扩展（本地源码）
 
 `device.info.capabilities.ultrasonic=true` 声明 `ultrasonic.measure`。请求需要当前控制会话且处于非维护模式。`trigger_pin` 与 `echo_pin` 须不同、存在、非保留且没有任何当前占用，含普通 GPIO、PWM 和已声明外设。`timeout_us` 为整数 `1000～30000`，包含触发后等待 ECHO 与捕获完整脉冲的时间。固件在同一请求中发出至少 10 微秒的高脉冲，回传整数 `echo_us`。初始 ECHO 高、超时或无完整回波时 `echo_us=0`。设置 GPIO 或发脉冲失败返回 `HARDWARE_ERROR`。参数和占用均先检查，结束与失败会释放本次两脚。客户端应留至少 60 毫秒的连续触发间隔。仅用于实时 USB 请求。
 
 `gpio_extended_output=true` 声明 `gpio.setup` 的 `output_open_drain` 模式和可选 `initial`。`initial` 仅支持两个数字输出模式的整数 `0` 或 `1`。推挽缺省 `0`，开漏缺省 `1`。在使能输出前设置初始值；开漏 `0` 拉低，`1` 释放线路。两种输出的 `gpio.read` 回报最后命令值及 `source="commanded"`。旧固件可能忽略 `initial` 字段，客户端必须先检查能力。`pull` 是 SDK 写法，线上继续使用原有输入模式名。固化 Program 的允许字段和模式沿用原有定义。
+
+## 输出保护与输入采样
+
+扩展参数和操作用于本地实时控制，要求下表所列的 `device.info.capabilities`。各整数参数拒绝布尔值。
+
+| 能力 | op 与 args | data |
+|---|---|---|
+| `output_guard` | `gpio.setup`，输出或 PWM 可选 `timeout_ms` 50～6000 及 `safe_level` 0/1。 | 原字段，另含生效的 `timeout_ms,safe_level`。 |
+| `adc_sampling` | `adc.read` / `adc.read_mv`，`pin`，可选 `samples` 1～64、`filter` 为 mean/median、`attenuation_db` 为 0/2.5/6/12。 | `pin,samples,raw,bits:12` 或 `pin,samples,mv,calibrated:true`。原始单次的旧请求保留原回执。 |
+| `gpio_input_events` | `gpio.setup`，输入模式可选 `debounce_ms` 0～1000 和 `edge` 为 rising/falling/both。 | 原回执 `pin,mode`。 |
+| `gpio_input_events` | `gpio.edges`，`pin`，可选 `limit` 1～8（默认 8）。 | `pin,events,dropped`。各事件含 `edge,level,time_ms`，后者为板端无符号 32 位毫秒。返回即从队列中取走。 |
+| `gpio_input_events` | `gpio.pulse_in`，`pin,level,timeout_us`。level 为 0 或 1，超时 100～30000 μs。 | `pin,pulse_us`，0 表示未观察到完整脉冲。 |
+
+启用保护时，推挽和 PWM 的安全值缺省 0，开漏缺省 1，数字输出的 `initial` 缺省等于安全值。PWM 的 0/1 安全值分别为 0%/100%。成功配置或成功写该脚刷新期限。超时、`outputs.stop`、`session.close` 或会话租约到期后，板端保持安全值，写入报 `OUTPUT_GUARD_LATCHED`。配置新模式会解除锁定。释放 GPIO、进入维护或新会话接管会释放该引脚。锁定状态在 `device.status.gpio` 显示 `safe_latched:true`。安全写入失败会尝试释放硬件并显示 `output_fault:true,value:null`。处理时机为板端主循环及请求边界。
+
+ADC 需要普通输入，建议先用 `gpio.setup` 设置为 `input`。缺省 1 次、均值、12 dB，可在板端对原始或校准样本做整数均值／中值。eFuse 校准不可用回报 `ADC_CALIBRATION_UNAVAILABLE`，驱动错误回报 `HARDWARE_ERROR`。输入检测依据板端轮询的稳定值；边沿队列 8 项，满时覆盖最旧项并累计 `dropped`。重新配置或释放清空队列。脉宽读未消抖信号，等待时间包含完整起止沿。
+
+## 红外接收和外接 WS2812
+
+`ir` 和 `ws2812` 分别声明一路红外接收器及一路外接灯带，沿用通用外设的会话、占用、结束及清理失败规则。IR 用 IRremote 解码，保留最新 8 帧。WS2812 使用 RMT DMA 驱动 800 kHz GRB，协议帧中的颜色为 RGB 顺序，亮度按分量缩放。
+
+| op | args | data |
+|---|---|---|
+| ir.setup | pin | configured, physical_verified:false |
+| ir.read | {} | `frame:null` 或 `frame:{protocol,address,command,repeat}`，读取会取走一帧 |
+| ir.release | {} | released:true |
+| ws2812.setup | pin,count（1～60）,brightness（0～255） | configured, physical_verified:false |
+| ws2812.write | rgb（`count*3` 个整数 0～255） | written（像素数）, physical_verified:false |
+| ws2812.fill | rgb（3 个整数 0～255） | written（像素数）, physical_verified:false |
+| ws2812.release | {} | released:true，先送黑帧再归还 RMT 与 GPIO |
 
 ## 脱机语音助手
 
@@ -105,7 +135,7 @@ V0.2.1 将 UART 与原生 HWCDC 的接收缓冲统一设置为 8192 字节，覆
 | gpio.read | {pin:整数} | pin, value=0/1；必须已 setup |
 | gpio.write | {pin:整数,value:0/1} | pin, value；须为推挽或开漏输出 |
 | gpio.release | {pin:整数} | pin, released:true |
-| adc.read | {pin:整数} | pin, raw, bits=12；原始值，无电压校准；必须已 setup 为 input |
+| adc.read | {pin:整数}，可选采样参数见上文 | pin, raw, bits=12；原始值；必须已 setup 为 input |
 | pwm.write | {pin:整数,duty:数值0～100} 或 {pin:整数,pulse_us:整数} | pin, duty, frequency_hz，按请求附加 pulse_us；必须 pwm |
 | ultrasonic.measure | {trigger_pin:整数,echo_pin:整数,timeout_us:整数1000～30000} | echo_us:整数，0 表示无完整回波 |
 | servo.move | {device:字符串,angle:整数} | state:"commanded",angle,position_verified:false |

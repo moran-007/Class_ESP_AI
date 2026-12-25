@@ -110,7 +110,11 @@ bool wirelessAllowedOperation(const std::string& op) {
 }
 bool wirelessRequestsLocalIoExtension(const std::string& operation, JsonObjectConst args) {
   if (operation == "gpio.setup")
-    return contains(args, "initial") || contains(args, "frequency_hz") || args["mode"] == "output_open_drain";
+    return contains(args, "initial") || contains(args, "frequency_hz") || args["mode"] == "output_open_drain" ||
+           contains(args, "timeout_ms") || contains(args, "safe_level") ||
+           contains(args, "debounce_ms") || contains(args, "edge");
+  if (operation == "adc.read")
+    return contains(args, "samples") || contains(args, "filter") || contains(args, "attenuation_db");
   if (operation == "pwm.write")
     return contains(args, "pulse_us") || (args["duty"].is<double>() && !integer(args["duty"]));
   return false;

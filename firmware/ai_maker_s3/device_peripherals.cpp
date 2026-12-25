@@ -3,7 +3,7 @@
 
 namespace ai_maker {
 namespace {
-constexpr std::array<const char*, kPeripheralCount> kNames{{"i2c", "spi", "uart", "encoder"}};
+constexpr std::array<const char*, kPeripheralCount> kNames{{"i2c", "spi", "uart", "encoder", "ir", "ws2812"}};
 constexpr size_t indexOf(PeripheralKind kind) { return static_cast<size_t>(kind); }
 
 bool number(JsonVariantConst input, int low, int high) {
@@ -13,13 +13,16 @@ bool number(JsonVariantConst input, int low, int high) {
 bool configureSpec(PeripheralKind kind, JsonObjectConst args, PeripheralSpec& spec) {
   std::array<const char*, 4> names{};
   size_t pin_count = 2;
+  size_t argument_count = 3;
   switch (kind) {
     case PeripheralKind::I2c: names = {{"sda", "scl"}}; break;
-    case PeripheralKind::Spi: names = {{"sck", "miso", "mosi", "cs"}}; pin_count = 4; break;
+    case PeripheralKind::Spi: names = {{"sck", "miso", "mosi", "cs"}}; pin_count = 4; argument_count = 6; break;
     case PeripheralKind::Uart: names = {{"tx", "rx"}}; break;
     case PeripheralKind::Encoder: names = {{"a", "b"}}; break;
+    case PeripheralKind::Ir: names = {{"pin"}}; pin_count = 1; argument_count = 1; break;
+    case PeripheralKind::Ws2812: names = {{"pin"}}; pin_count = 1; break;
   }
-  if (args.size() != (kind == PeripheralKind::Spi ? 6 : 3)) return false;
+  if (args.size() != argument_count) return false;
   for (size_t i = 0; i < pin_count; ++i) {
     const auto value = args[names[i]];
     if (!number(value, 0, 48)) return false;
@@ -41,14 +44,18 @@ bool configureSpec(PeripheralKind kind, JsonObjectConst args, PeripheralSpec& sp
     case PeripheralKind::Spi:
       if (!number(args["frequency"], 10000, 8000000) || !number(args["mode"], 0, 3)) return false;
       spec.rate = args["frequency"].as<int>(); spec.mode = args["mode"].as<int>(); return true;
+    case PeripheralKind::Ir: return true;
+    case PeripheralKind::Ws2812:
+      if (!number(args["count"], 1, kMaxWs2812Pixels) || !number(args["brightness"], 0, 255)) return false;
+      spec.pixel_count = args["count"]; spec.brightness = args["brightness"]; return true;
   }
   return false;
 }
 
-bool parseBytes(JsonVariantConst value, std::string& bytes) {
+bool parseBytes(JsonVariantConst value, std::string& bytes, size_t maximum = kMaxPeripheralBytes) {
   if (!value.is<JsonArrayConst>()) return false;
   const auto array = value.as<JsonArrayConst>();
-  if (array.size() > kMaxPeripheralBytes) return false;
+  if (array.size() > maximum) return false;
   for (const auto byte : array) {
     if (!number(byte, 0, 255)) return false;
     bytes.push_back(static_cast<char>(byte.as<int>()));
@@ -153,6 +160,38 @@ bool DeviceCore::dispatchPeripheral(const std::string& op, JsonObjectConst args,
       if (!hardware_.clearEncoder()) return reject("HARDWARE_ERROR", "Encoder clear failed");
       data["cleared"] = true;
     }
+    return true;
+  }
+  if (kind == PeripheralKind::Ir) {
+    if (action != "read" || args.size()) return reject("INVALID_ARGUMENT", "Expected ir.read with no arguments");
+    IrFrame frame;
+    if (!hardware_.readIrFrame(frame)) data["frame"] = nullptr;
+    else {
+      auto found_frame = data["frame"].to<JsonObject>();
+      found_frame["protocol"] = frame.protocol;
+      found_frame["address"] = frame.address;
+      found_frame["command"] = frame.command;
+      found_frame["repeat"] = frame.repeat;
+    }
+    return true;
+  }
+  if (kind == PeripheralKind::Ws2812) {
+    const size_t length = 3 * state.spec.pixel_count;
+    const bool fill = action == "fill";
+    const size_t expected = fill ? 3 : length;
+    PeripheralTransfer transfer;
+    if ((!fill && action != "write") || args.size() != 1 ||
+        !parseBytes(args["rgb"], transfer.transmit, expected) || transfer.transmit.size() != expected)
+      return reject("INVALID_ARGUMENT", "Expected 3 RGB bytes per pixel or a single RGB color for fill");
+    if (fill) {
+      const std::string color = transfer.transmit;
+      transfer.transmit.reserve(length);
+      while (transfer.transmit.size() < length) transfer.transmit += color;
+    }
+    std::string ignored;
+    if (hardware_.transferPeripheral(kind, state.spec, transfer, ignored) != TransferResult::Ok)
+      return reject("HARDWARE_ERROR", "WS2812 frame could not be sent");
+    data["written"] = state.spec.pixel_count; data["physical_verified"] = false;
     return true;
   }
   PeripheralTransfer transfer;

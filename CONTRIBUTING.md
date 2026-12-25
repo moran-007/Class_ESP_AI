@@ -29,7 +29,7 @@
 
 ## 本机验证命令
 
-从项目根目录运行。Windows 需要 PowerShell、Arduino CLI、固定版本库和 C++17 编译器；`g++` 可通过 PATH 或参数指定。先用根目录 [安装Python环境.cmd](安装Python环境.cmd) 安装一次，默认使用根目录 `.venv` 中的 SDK。
+从项目根目录运行。Windows 需要 PowerShell、Arduino CLI、固定版本库和 C++17 编译器。`g++` 可通过 PATH 或参数指定。固件编译依赖含 Arduino-ESP32 3.3.12 和 IRremote 4.7.1。先用根目录 [安装Python环境.cmd](安装Python环境.cmd) 安装一次，默认使用根目录 `.venv` 中的 SDK。 [固定依赖安装命令](docs/固件安装与版本兼容.md#空白板或分区不同的板)
 
 ```powershell
 ./scripts/test.ps1 -Compiler g++
