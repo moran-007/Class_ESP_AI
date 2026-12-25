@@ -196,6 +196,148 @@ void ir_and_external_strip() {
   f.ok("gpio.setup", R"({"pin":5,"mode":"output"})");
 }
 
+void dc_motor_joint_safety() {
+  Fixture f;
+  f.open();
+  f.error("motor.setup", R"({"name":"left","pwm_pin":4,"dir_pin":4})", "INVALID_ARGUMENT");
+  f.ok("gpio.setup", R"({"pin":7,"mode":"output","initial":1})");
+  const char* wiring = R"({"name":"left","pwm_pin":4,"in1_pin":5,"in2_pin":6,"enable_pin":7,"timeout_ms":100})";
+  f.error("motor.setup", wiring, "RESOURCE_CONFLICT");
+  require(f.hardware.digital[7] == 1 && f.hardware.modes[4] == ai_maker::PinMode::Unset, "conflict leaves all pins alone");
+  f.ok("gpio.release", R"({"pin":7})");
+  f.ok("motor.setup", wiring);
+  f.error("gpio.setup", R"({"pin":6,"mode":"output"})", "RESOURCE_CONFLICT");
+  f.hardware.trace_motion = true;
+  f.ok("motor.write", R"({"name":"left","speed":60})");
+  require(f.hardware.motion_writes == std::vector<std::pair<int,double>>{{5,1}, {6,0}, {4,60}, {7,1}},
+          "enable goes active only after direction and PWM");
+  f.hardware.motion_writes.clear();
+  const auto reverse = f.ok("motor.write", R"({"name":"left","speed":-30})");
+  require(reverse["data"]["state"] == "reversing" &&
+          f.hardware.motion_writes == std::vector<std::pair<int,double>>{{7,0}, {4,0}, {5,0}, {6,0}},
+          "disable before zero PWM and release direction during reversal");
+  f.now += 19;
+  f.core.checkMotionTimeouts(f.now);
+  require(f.hardware.digital[7] == 0 && f.hardware.pwm[4] == 0, "driver remains off before dead time");
+  f.core.checkMotionTimeouts(++f.now);
+  require(f.hardware.digital[5] == 0 && f.hardware.digital[6] == 1 &&
+          f.hardware.digital[7] == 1 && f.hardware.pwm[4] == 30, "board resumes reverse after dead time");
+  f.now += 45;
+  f.ok("session.heartbeat");
+  f.now += 35;
+  f.core.checkMotionTimeouts(f.now);
+  require(f.hardware.digital[7] == 0 && f.hardware.digital[6] == 0 && f.hardware.pwm[4] == 0,
+          "board timeout stops all wired motor signals independently of heartbeat");
+  f.error("motor.write", R"({"name":"left","speed":10})", "OUTPUT_GUARD_LATCHED");
+  f.ok("motor.arm", R"({"name":"left"})");
+  require(f.hardware.pwm[4] == 0 && f.hardware.digital[7] == 0, "re-arm never starts the motor");
+  f.ok("motor.write", R"({"name":"left","speed":-10})");
+  f.now += 2;
+  f.core.checkMotionTimeouts(f.now);
+  f.hardware.fail_pwm_pin = 4;
+  f.error("motor.write", R"({"name":"left","speed":-20})", "HARDWARE_ERROR");
+  require(f.hardware.pwm[4] == 0 && f.hardware.digital[7] == 0, "PWM fault falls back to off and disables the motor");
+  f.ok("motor.release", R"({"name":"left"})");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input"})");
+}
+
+void motor_reversal_waits_for_pwm_cycle_and_respects_timer_budget() {
+  Fixture f;
+  f.open();
+  const auto setup = f.ok("motor.setup", R"({"name":"left","pwm_pin":4,"dir_pin":5,"reversal_ms":5,"frequency":100})");
+  require(setup["data"]["reversal_ms"] == 11, "reverse delay includes the outgoing PWM period");
+  f.ok("motor.write", R"({"name":"left","speed":40})");
+  f.ok("motor.stop", R"({"name":"left"})");
+  f.ok("motor.write", R"({"name":"left","speed":-25})");
+  f.now += 10;
+  f.core.checkMotionTimeouts(f.now);
+  require(f.hardware.pwm[4] == 0 && f.hardware.digital[5] == 1, "DIR stays stable while PWM goes low");
+  f.core.checkMotionTimeouts(++f.now);
+  require(f.hardware.pwm[4] == 25 && f.hardware.digital[5] == 0, "reverse begins after the PWM cycle has drained");
+  f.ok("motor.setup", R"({"name":"right","pwm_pin":6,"dir_pin":7,"frequency":5000})");
+  f.error("gpio.setup", R"({"pin":8,"mode":"pwm","frequency_hz":25000})", "RESOURCE_CONFLICT");
+  f.ok("esc.setup", R"({"pin":8})");
+  f.ok("gpio.setup", R"({"pin":9,"mode":"pwm"})");
+  f.error("gpio.setup", R"({"pin":10,"mode":"pwm"})", "RESOURCE_CONFLICT");
+  f.ok("session.close");
+  require(f.hardware.pwm[4] == 0 && f.hardware.pwm[8] == 0 && f.hardware.esc_idle_waits == 1,
+          "session close stops drives and gives the ESC an idle signal before detaching");
+}
+
+void stepper_session_motion() {
+  Fixture f;
+  f.open();
+  f.ok("stepper.setup", R"({"step_pin":4,"dir_pin":5,"enable_pin":6,"max_speed":600,"acceleration":800})");
+  require(f.hardware.stepper_spec.max_speed == 600 && f.hardware.stepper_spec.acceleration == 800 &&
+          f.hardware.digital[6] == 1, "configure a disabled driver with the requested profile");
+  f.error("stepper.move", R"({"steps":0})", "INVALID_ARGUMENT");
+  f.error("gpio.setup", R"({"pin":6,"mode":"output"})", "RESOURCE_CONFLICT");
+  const auto moving = f.ok("stepper.move", R"({"steps":-120})");
+  require(moving["data"]["state"] == "moving" && moving["data"]["requested_steps"] == -120 &&
+          f.hardware.digital[6] == 0, "start a signed finite move");
+  f.error("stepper.move", R"({"steps":15})", "DEVICE_BUSY");
+  f.hardware.stepper_status.emitted_steps = -40;
+  const auto stopped = f.ok("stepper.stop");
+  require(stopped["data"]["state"] == "stopped" && stopped["data"]["emitted_steps"] == -40 &&
+          f.hardware.digital[6] == 1, "stop preserves emitted steps and disables the driver");
+  f.ok("stepper.move", R"({"steps":120})");
+  f.now += ai_maker::kLeaseMs;
+  f.core.checkMotionTimeouts(f.now);
+  require(f.hardware.digital[6] == 1 && f.hardware.stepper_status.phase == ai_maker::StepperPhase::Stopped,
+          "supervisor disables the stepper without the foreground loop");
+}
+
+void motor_restart_waits_for_zero_duty_commit() {
+  Fixture f;
+  f.open();
+  f.ok("motor.setup", R"({"name":"drive","pwm_pin":4,"dir_pin":5,"enable_pin":6,"frequency":100})");
+  f.ok("motor.write", R"({"name":"drive","speed":95})");
+  f.hardware.pwm_write_delay_ms = 20;
+  f.ok("motor.stop", R"({"name":"drive"})");
+  f.hardware.pwm_write_delay_ms = 0;
+  f.now += 20;
+  const auto pending = f.ok("motor.write", R"({"name":"drive","speed":5})");
+  require(pending["data"]["state"] == "restarting" && f.hardware.digital[6] == 0,
+          "even a same-direction restart waits after submitting zero PWM");
+  f.now += 10;
+  f.core.checkMotionTimeouts(f.now);
+  require(f.hardware.digital[6] == 0, "the old PWM cycle cannot escape through EN");
+  f.core.checkMotionTimeouts(++f.now);
+  require(f.hardware.pwm[4] == 5 && f.hardware.digital[6] == 1, "enable after the zero-duty cycle");
+}
+
+void conventional_esc_arming_and_timeout() {
+  Fixture f;
+  f.open();
+  f.error("esc.setup", R"({"pin":4,"idle_us":1500,"max_us":1400})", "INVALID_ARGUMENT");
+  f.ok("esc.setup", R"({"pin":4,"idle_us":1100,"max_us":1900,"arm_ms":500,"timeout_ms":100})");
+  require(f.hardware.pwm[4] == 5.5, "configured ESC starts at its idle throttle");
+  f.error("esc.write", R"({"throttle":10})", "OUTPUT_GUARD_LATCHED");
+  f.hardware.pwm_write_delay_ms = 30;
+  f.ok("esc.arm");
+  f.hardware.pwm_write_delay_ms = 0;
+  f.now += 30;
+  f.now += 519;
+  f.error("esc.write", R"({"throttle":25})", "OUTPUT_GUARD_LATCHED");
+  ++f.now;
+  const auto written = f.ok("esc.write", R"({"throttle":25})");
+  require(written["data"]["pulse_us"] == 1300 && f.hardware.pwm[4] == 6.5, "scale throttle to an RC pulse after arming");
+  f.now += 70;
+  f.ok("session.heartbeat");
+  f.now += 30;
+  f.core.checkMotionTimeouts(f.now);
+  require(f.hardware.pwm[4] == 5.5 && f.ok("esc.status")["data"]["state"] == "timed_out", "timeout restores the idle pulse");
+  f.error("esc.write", R"({"throttle":25})", "OUTPUT_GUARD_LATCHED");
+  f.ok("esc.arm");
+  f.now += 520;
+  f.ok("esc.write", R"({"throttle":10})");
+  f.hardware.fail_pwm_pin = 4;
+  f.error("esc.disarm", "{}", "HARDWARE_ERROR");
+  require(f.hardware.pwm[4] == 0 && f.ok("esc.status")["data"]["state"] == "fault", "lost idle PWM cuts the ESC signal");
+  f.ok("esc.release");
+  f.ok("gpio.setup", R"({"pin":4,"mode":"input"})");
+}
+
 std::string configArgs(const std::string& list, unsigned revision = 0) {
   return "{\"expected_revision\":" + std::to_string(revision) +
          ",\"config\":{\"schema_version\":1,\"servos\":" + list + "}}";
@@ -715,6 +857,11 @@ void protocol_strings_reject_nul_and_excessive_length() {
 
 int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests = {
+      {"dc_motor_joint_safety", dc_motor_joint_safety},
+      {"motor_reversal_waits_for_pwm_cycle_and_respects_timer_budget", motor_reversal_waits_for_pwm_cycle_and_respects_timer_budget},
+      {"motor_restart_waits_for_zero_duty_commit", motor_restart_waits_for_zero_duty_commit},
+      {"stepper_session_motion", stepper_session_motion},
+      {"conventional_esc_arming_and_timeout", conventional_esc_arming_and_timeout},
       {"board_output_guard", board_output_guard}, {"gpio_events_and_pulse", gpio_events_and_pulse},
       {"output_guard_rechecks_after_foreground_work", output_guard_rechecks_after_foreground_work},
       {"adc_sampling_and_calibration", adc_sampling_and_calibration}, {"ir_and_external_strip", ir_and_external_strip},

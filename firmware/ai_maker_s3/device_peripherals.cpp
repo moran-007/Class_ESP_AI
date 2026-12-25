@@ -91,7 +91,7 @@ const char* DeviceCore::peripheralForPin(int pin) const {
     if (state.claimed && std::find(state.spec.pins.begin(), state.spec.pins.end(), pin) != state.spec.pins.end())
       return kNames[i];
   }
-  return nullptr;
+  return motionForPin(pin);
 }
 
 bool DeviceCore::releasePeripheral(PeripheralKind kind) {

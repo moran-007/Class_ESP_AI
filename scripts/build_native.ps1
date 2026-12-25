@@ -17,7 +17,7 @@ $outputDirectory = Join-Path $projectRoot $(if ($Cam) { 'build-native/cam' } els
 $boardFlags = @(if ($Cam) { '-DAI_MAKER_CAM_BOARD' } elseif ($Unified) { '-DAI_MAKER_UNIFIED_BOARD' })
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 $coreSources = @('device_core.cpp', 'device_pages.cpp', 'device_audio.cpp', 'device_program.cpp', 'device_program_pages.cpp', 'device_program_tests.cpp', 'device_restore.cpp', 'device_wifi.cpp', 'device_clock.cpp', 'device_sd.cpp', 'device_sd_files.cpp', 'device_peripherals.cpp', 'device_wireless.cpp', 'wireless_types.cpp', 'wireless_frame.cpp', 'wireless_presence.cpp', 'wireless_events.cpp', 'program_model.cpp', 'page_model.cpp') | ForEach-Object { Join-Path $coreDirectory $_ }
-$coreSources += 'device_camera.cpp', 'device_camera_config.cpp', 'device_camera_display.cpp', 'device_web.cpp', 'device_voice_assistant.cpp' | ForEach-Object { Join-Path $coreDirectory $_ }
+$coreSources += 'device_camera.cpp', 'device_camera_config.cpp', 'device_camera_display.cpp', 'device_web.cpp', 'device_voice_assistant.cpp', 'device_motion.cpp' | ForEach-Object { Join-Path $coreDirectory $_ }
 $coreObjects = @()
 foreach ($source in $coreSources) {
     $object = Join-Path $outputDirectory (([IO.Path]::GetFileNameWithoutExtension($source)) + '.o')

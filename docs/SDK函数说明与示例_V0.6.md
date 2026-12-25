@@ -39,6 +39,7 @@ GPIO 编号和参数为整数。SDK 校验失败抛 `ValueError`，缺少固件�
 - [引脚、执行器与显示接口](#引脚执行器与显示接口)
   - [Robot.digital、Robot.analog 与 Robot.pwm](#robotdigitalrobotanalog-与-robotpwm) — 数字、模拟输入及 PWM 参数
   - [Robot.servo 与 Robot.led](#robotservo-与-robotled) — 舵机位置与 RGB 颜色
+  - [Robot.motor、Robot.stepper 与 Robot.esc](#robotmotorrobotstepper-与-robotesc) — 三类执行器的信号、状态及停止行为
   - [Robot.display — 屏幕与绘图](#robotdisplay--屏幕与绘图) — 面板、文字、图形、位图和背光
   - [Robot.display.rotation — 运行时方向](#robotdisplayrotation--运行时方向) — 本地及远端方向、尺寸和回执
   - [ai_robot.turtle 与绘图工具](#ai_robotturtle-与绘图工具) — 电脑画布和图片提交
@@ -270,6 +271,30 @@ PWM是高低电平占空比，不是直接模拟电压。I²S音频也不是普�
 | `led.off()` | 板载WS2812熄灯指令；普通GPIO高电平不能代替RGB数据帧 |
 
 最多4个位置舵机，各用不同GPIO/名称；50Hz，角度范围0～180严格递增，脉宽500～2500µs严格递增。脉宽仍按完整0～180度线性映射，min/max_angle仅限制可发角度。独立匹配供电并共地，首次卸下连杆。RGB驱动失败会报告故障，回执不构成光学验收。
+
+### Robot.motor、Robot.stepper 与 Robot.esc
+
+分别要求固件能力 `motor`、`stepper` 和 `esc`，均在本地 USB 控制会话内使用。直流电机最多 2 台，步进和传统 ESC 各 1 台。引脚按用途成组独占，直流电机和 ESC 的 PWM 每路占用一个通用通道。所有整数参数使用 Python `int`，开关参数使用 `bool`。接口返回设备回执字典。
+
+| 接口 | 参数和返回 |
+|---|---|
+| `motor.set(name, *, pwm_pin, dir_pin=None, in1_pin=None, in2_pin=None, enable_pin=None, enable_active_low=False, frequency=1000, timeout_ms=500, reversal_ms=20)` | 选择 PWM+DIR 或 PWM+IN1/IN2，可配独立 EN/STBY。名称以英文字母开头，最多 24 个 ASCII 字母、数字或下划线。PWM 频率 100～50000 Hz，超时 50～6000 ms，换向间隔 5～1000 ms。配置完成后电机空闲。 |
+| `motor.write(name, speed)` | 有符号占空比，整数 -100～100。0 停止并取消换向，非零命令刷新同一路的输出期限。反向命令先撤掉驱动，板端间隔到期再驱动。 |
+| `motor.arm(name)` / `motor.stop(name)` | `arm` 将超时锁定恢复为空闲。`stop` 将 PWM 降到零、禁用所配置的 EN/STBY，并取消待换向命令，保留配置。 |
+| `motor.status(name)` | 查询 `state`、当前输出 `speed` 和请求值 `requested_speed`。状态为 `idle`、`driving`、`restarting`、`reversing`、`timed_out` 或 `fault`。 |
+| `motor.release(name)` | 停止并清理该名称下的整组引脚。 |
+| `stepper.set(step_pin, dir_pin, enable_pin, *, enable_active_low=True, max_speed=400, acceleration=400)` | STEP、DIR、EN 三个引脚。`max_speed` 20～2000 步/秒，`acceleration` 10～10000 步/秒²。 |
+| `stepper.move(steps)` | 正负方向的相对步数，-200000～200000 内的非零整数。启动异步的板端有限步运动。运动中可用 `status()` 查询。 |
+| `stepper.stop()` / `stepper.release()` | `stop` 取消余下步数并禁用驱动，`release` 另清理 STEP、DIR、EN。正常完成也禁用驱动。 |
+| `stepper.status()` | 查询 `state`、`requested_steps` 和 `emitted_steps`。已发出步数来自固件记录。 |
+| `esc.set(pin, *, idle_us=1000, max_us=2000, arm_ms=2000, timeout_ms=500)` | 一路单向 50 Hz 舵机式 PWM。最低脉宽 900～1500 μs，最高脉宽 1000～2200 μs 且须大于最低值。解锁等待 500～5000 ms，超时 50～6000 ms。 |
+| `esc.arm()` / `esc.write(throttle)` | `arm()` 以最低油门开始解锁。检查 `status()["state"] == "armed"` 后，`write` 接受 0～100 的整数百分比。非零油门命令须在期限内续写。 |
+| `esc.disarm()` / `esc.release()` | `disarm` 恢复最低油门并清除解锁状态。`release` 停止控制并清理引脚与 PWM。 |
+| `esc.status()` | 查询 `state`、`throttle` 和 `pulse_us`。状态为 `disarmed`、`arming`、`armed`、`timed_out` 或 `fault`。 |
+
+直流电机和电调的输出期限由板端定时任务检查，状态查询或会话心跳不续期。`robot.stop()`、会话关闭、租约失效和进入维护均停止运动并尝试释放整组资源。运行状态和 `physical_verified=False` 反映固件侧的进度与回执。步进完成、实际电机转速和电调是否解锁由实物观察确认。
+
+缺少能力抛出 `UnsupportedCapability`，SDK 参数错误抛出 `ValueError`。引脚或 PWM 冲突、驱动错误及超时锁定由固件以 `DeviceError` 报告。清理失败保留引脚占用，可重试对应 `release()`。 [用途、接线与最短示例](开发指南.md#基础机器人运动控制) · [验证记录](verification.md#基础机器人运动控制)
 
 <a id="5-屏幕丝印与图片"></a>
 

@@ -29,6 +29,7 @@ from .web import Web
 from .wireless import Wireless
 from .led_colors import _named_rgb, _rgb_channels
 from .peripherals import Encoder, I2c, IrReceiver, Spi, Uart, Ws2812
+from .motion import Esc, Motor, Stepper
 
 MAX_LINE = 4096
 PROTOCOL_VERSION = 1
@@ -104,6 +105,9 @@ class Robot:
         self.encoder = Encoder(self)
         self.ir = IrReceiver(self)
         self.ws2812 = Ws2812(self)
+        self.motor = Motor(self)
+        self.stepper = Stepper(self)
+        self.esc = Esc(self)
         self.servo = _Servo(self)
         self.led = _LED(self)
         self.config = _Config(self)

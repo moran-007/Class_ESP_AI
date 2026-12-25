@@ -137,6 +137,8 @@ int main() {
         "UNSUPPORTED_CAPABILITY", "wireless gateway rejects GPIO edge configuration");
   check(remoteCall(master, "adc.read", R"({"pin":4,"samples":4})")["code"] ==
         "UNSUPPORTED_CAPABILITY", "wireless gateway rejects local ADC sampling parameters");
+  for (const char* motion_op : {"motor.write", "stepper.move", "esc.arm"})
+    check(remoteCall(master, motion_op)["code"] == "UNSUPPORTED_OPERATION", "actuator motion stays local");
   check(remoteCall(master, "device.info")["data"]["response"]["data"]["boot_id"] == "native-test-boot",
         "remote identity comes from remote core");
   check(remoteCall(master, "session.open")["data"]["response"]["ok"] == true, "remote session opens");

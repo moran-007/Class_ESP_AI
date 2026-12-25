@@ -2,8 +2,10 @@
 
 #include <ArduinoJson.h>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include "page_model.h"
 #include "audio_types.h"
@@ -15,6 +17,7 @@
 #include "web_dashboard.h"
 #include "voice_assistant_types.h"
 #include "peripheral_types.h"
+#include "motion_types.h"
 
 namespace ai_maker {
 
@@ -101,6 +104,21 @@ class Hardware {
   virtual bool writePwm(int pin, double duty, int resolution_bits) = 0;
   virtual int backlightChannelPwmPin() const = 0;
   virtual bool writeServo(int pin, int pulse_us) = 0;
+  virtual bool motionAvailable() const { return false; }
+  virtual bool configureMotionPwm(int pin, int frequency_hz, PwmTiming& timing) {
+    return configurePwm(pin, frequency_hz, timing);
+  }
+  virtual bool releaseMotionPin(int pin) {
+    releasePin(pin);
+    return configurePin(pin, PinMode::Input, 0);
+  }
+  virtual bool cutMotionPwm(int) { return false; }
+  virtual bool startStepper(const StepperSpec&) { return false; }
+  virtual bool moveStepper(int) { return false; }
+  virtual bool stopStepper() { return false; }
+  virtual bool releaseStepper() { return false; }
+  virtual StepperStatus stepperStatus() { return {}; }
+  virtual void waitEscIdleFrames() {}
   virtual bool peripheralsAvailable() const { return false; }
   virtual bool startPeripheral(PeripheralKind, const PeripheralSpec&) { return false; }
   virtual bool stopPeripheral(PeripheralKind, const PeripheralSpec&) { return false; }
@@ -217,6 +235,8 @@ class DeviceCore {
   void begin();
   std::string process(const std::string& line, uint32_t now_ms);
   void tick(uint32_t now_ms);
+  // The ESP timer task also runs this while the main loop is in synchronous I/O.
+  void checkMotionTimeouts(uint32_t now_ms, bool from_timer = false);
   // Called from the main-loop wireless service; never from a radio callback.
   void updateWirelessIndicator(bool connected, bool traffic, uint32_t now_ms);
   static bool validPin(int pin);
@@ -239,6 +259,32 @@ class DeviceCore {
     double duty = 0;
   };
   std::array<PwmState, 49> pwm_{};
+  struct MotorState {
+    std::string name;
+    int pwm_pin = -1, direction_pin = -1, other_direction_pin = -1, enable_pin = -1;
+    int speed = 0, requested_speed = 0, last_direction = 0;
+    uint32_t timeout_ms = 0, reversal_ms = 0, pwm_cycle_ms = 0;
+    uint32_t deadline_ms = 0, stopped_ms = 0;
+    bool enable_active_low = false, ready = false, timed_out = false, fault = false, signal_cut = false;
+  };
+  enum class EscPhase { Disarmed, Arming, Armed, TimedOut, Fault };
+  struct EscState {
+    int pin = -1, idle_us = 1000, max_us = 2000, throttle = 0;
+    uint32_t arm_ms = 2000, timeout_ms = 500, deadline_ms = 0;
+    bool ready = false, signal_cut = false;
+    EscPhase phase = EscPhase::Disarmed;
+  };
+  struct StepperState {
+    StepperSpec spec;
+    bool ready = false, timed_out = false, fault = false;
+  };
+  // Configuration and pin ownership are changed only by the foreground.
+  // Output state and access to drive pins are shared with the watchdog.
+  std::mutex motion_mutex_;
+  std::atomic<uint32_t> motion_session_deadline_ms_{0};
+  std::array<MotorState, 2> motors_{};
+  EscState esc_;
+  StepperState stepper_;
   struct OutputGuard {
     uint32_t timeout_ms = 0;
     uint32_t updated_ms = 0;
@@ -408,6 +454,27 @@ class DeviceCore {
   void writePeripheralCapabilities(JsonObject target) const;
   const char* peripheralForPin(int pin) const;
   bool dispatchPeripheral(const std::string& op, JsonObjectConst args, JsonDocument& response);
+  bool dispatchMotion(const std::string& op, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);
+  void configureMotor(JsonObjectConst args, JsonDocument& response, MotorState& motor);
+  void configureEsc(JsonObjectConst args, JsonDocument& response);
+  void configureStepper(JsonObjectConst args, JsonDocument& response);
+  bool checkMotionPins(const std::array<int, 4>& pins, JsonDocument& response) const;
+  bool releaseMotionPins(const std::array<int, 4>& pins);
+  const char* motionForPin(int pin) const;
+  bool motionPwmAvailable(int pin, int frequency_hz) const;
+  bool stopMotionOutputs();
+  bool driveMotor(MotorState& motor, int speed);
+  bool motorWaiting(const MotorState& motor, uint32_t now_ms) const;
+  bool idleMotor(MotorState& motor, uint32_t now_ms);
+  bool releaseMotor(MotorState& motor, uint32_t now_ms);
+  void reportMotor(JsonObject result, const MotorState& motor) const;
+  bool setEscThrottle(int throttle);
+  bool idleEsc(EscPhase phase);
+  bool releaseEsc();
+  void reportEsc(JsonObject result) const;
+  bool releaseStepper();
+  void reportStepper(JsonObject result);
+  void serviceMotion(uint32_t now_ms);
   bool releasePeripheral(PeripheralKind kind);
   bool releasePeripherals();
   void writePwm(int pin, JsonObjectConst args, JsonDocument& response, uint32_t now_ms);

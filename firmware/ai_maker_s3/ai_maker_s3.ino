@@ -17,6 +17,7 @@ void setup() {
   incoming.reserve(ai_maker::kMaxLine + 1);
   hardware.begin();
   device.begin();
+  hardware.beginMotionWatchdog(device);
 }
 
 void loop() {

@@ -9,6 +9,7 @@
 #include "board_encoder.h"
 #include "board_ir_receiver.h"
 #include "board_ws2812.h"
+#include "board_stepper.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #if defined(AI_MAKER_CAM_BOARD) || defined(AI_MAKER_UNIFIED_BOARD)
@@ -27,6 +28,7 @@ namespace ai_maker {
 class EspHardware final : public Hardware {
  public:
   void begin();
+  void beginMotionWatchdog(DeviceCore& core);
   std::string bootId() const override { return boot_id_; }
   std::string loadState() override;
   bool saveState(const std::string& state) override;
@@ -47,6 +49,16 @@ class EspHardware final : public Hardware {
   bool writePwm(int pin, double duty, int resolution_bits) override;
   int backlightChannelPwmPin() const override { return channels_[kBacklightPwmChannel]; }
   bool writeServo(int pin, int pulse_us) override;
+  bool motionAvailable() const override { return motion_watchdog_ != nullptr; }
+  bool configureMotionPwm(int pin, int frequency_hz, PwmTiming& timing) override;
+  bool releaseMotionPin(int pin) override;
+  bool cutMotionPwm(int pin) override;
+  bool startStepper(const StepperSpec& spec) override;
+  bool moveStepper(int steps) override { return stepper_.move(steps); }
+  bool stopStepper() override { return stepper_.stop(); }
+  bool releaseStepper() override { return stepper_.end(); }
+  StepperStatus stepperStatus() override { return stepper_.status(); }
+  void waitEscIdleFrames() override { delay(45); }
   bool peripheralsAvailable() const override { return true; }
   bool startPeripheral(PeripheralKind kind, const PeripheralSpec& spec) override;
   bool stopPeripheral(PeripheralKind kind, const PeripheralSpec& spec) override;
@@ -307,6 +319,9 @@ class EspHardware final : public Hardware {
   BoardEncoder encoder_;
   BoardIrReceiver ir_receiver_;
   BoardWs2812 ws2812_;
+  BoardStepper stepper_;
+  esp_timer_handle_t motion_watchdog_ = nullptr;
+  std::array<bool, 49> motion_pin_held_{};
   SPIClass peripheral_spi_{HSPI};
   std::array<int, 8> channels_{{-1, -1, -1, -1, -1, -1, -1, -1}};
   bool attach(int pin, bool servo, int frequency_hz, int resolution_bits);

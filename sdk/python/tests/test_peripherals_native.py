@@ -81,3 +81,23 @@ class PeripheralsTests(unittest.TestCase):
         robot.ir.release()
         robot.digital.set(5)
         robot.digital.set(6)
+
+    def test_motion_sdk_dispatch_and_group_release(self):
+        robot = self.robot
+        robot.motor.set("left", pwm_pin=4, dir_pin=5, enable_pin=6)
+        self.assertEqual(robot.motor.write("left", 18)["speed"], 18)
+        self.assertEqual(robot.motor.stop("left")["state"], "idle")
+        robot.stepper.set(7, 8, 9, max_speed=300, acceleration=500)
+        move = robot.stepper.move(-100)
+        self.assertEqual((move["state"], move["requested_steps"]), ("moving", -100))
+        self.assertFalse(move["physical_verified"])
+        self.assertEqual(robot.stepper.stop()["state"], "stopped")
+        robot.esc.set(11, idle_us=1100, max_us=1940, arm_ms=5000)
+        with self.assertRaises(DeviceError) as latched:
+            robot.esc.write(5)
+        self.assertEqual(latched.exception.code, "OUTPUT_GUARD_LATCHED")
+        self.assertEqual(robot.esc.arm()["state"], "arming")
+        self.assertEqual(robot.esc.disarm()["pulse_us"], 1100)
+        robot.stop()
+        owners = {item["pin"]: item["owner"] for item in robot.list_pins()}
+        self.assertTrue(all(not owners[pin] for pin in (4, 5, 6, 7, 8, 9, 11)))

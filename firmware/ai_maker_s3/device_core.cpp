@@ -184,6 +184,7 @@ bool DeviceCore::stopOutputs(bool keep_safe_outputs) {
         guarded_outputs_stopped = false;
     }
   }
+  const bool motion_stopped = stopMotionOutputs();
   if (kUnifiedBoard) {
     stopVoiceAssistant();
     hardware_.enableDashboardCamera(false);
@@ -236,13 +237,14 @@ bool DeviceCore::stopOutputs(bool keep_safe_outputs) {
     servo.active = false;
   }
   const bool indicator_stopped = applyWirelessIndicator();
-  const bool stopped = guarded_outputs_stopped && led_driver_ok_ && display_stopped && audio_stopped && sd_stopped &&
+  const bool stopped = motion_stopped && guarded_outputs_stopped && led_driver_ok_ && display_stopped && audio_stopped && sd_stopped &&
                        camera_stopped && indicator_stopped && peripherals_stopped;
   if (stopped) restoreProgramConfiguration();
   return stopped;
 }
 void DeviceCore::tick(uint32_t now_ms) {
   checkOutputGuards(now_ms);
+  checkMotionTimeouts(now_ms);
   if (!session_.empty() && static_cast<uint32_t>(now_ms - last_seen_ms_) >= kLeaseMs) {
     const bool stopped = stopOutputs(true); session_.clear(); clearPageUpload(); clearAudioSession();
     program_previous_audio_ = AudioSpec{};  // Even failed cleanup cannot transfer session audio ownership.
@@ -552,6 +554,8 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     caps["gpio_extended_output"] = true; caps["ultrasonic"] = true;
     caps["pwm_configurable"] = true;
     caps["output_guard"] = true;
+    const bool motion_available = hardware_.motionAvailable();
+    for (const auto* name : {"motor", "stepper", "esc"}) caps[name] = motion_available;
     caps["adc_sampling"] = true;
     caps["gpio_input_events"] = true;
     writePeripheralCapabilities(caps);
@@ -718,10 +722,25 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
       clearSessionConfiguration();
     }
     session_ = session; last_seen_ms_ = now_ms + (hardware_.monotonicMs() - opened);
+    motion_session_deadline_ms_.store(last_seen_ms_ + kLeaseMs);
     data["session_id"] = session_; data["lease_ms"] = kLeaseMs; return;
   }
   if (session_.empty() || session != session_) return fail(response, "SESSION_REQUIRED", "Session is missing, expired or not the owner");
-  if (!internal_program_action_) last_seen_ms_ = now_ms;
+  if (!internal_program_action_) {
+    // Check before renewing so a delayed request cannot rescue an expired drive command.
+    const auto guard_started = hardware_.monotonicMs();
+    checkMotionTimeouts(now_ms);
+    now_ms += hardware_.monotonicMs() - guard_started;
+    const bool motion_op = op.compare(0, 6, "motor.") == 0 ||
+        op.compare(0, 8, "stepper.") == 0 || op.compare(0, 4, "esc.") == 0;
+    const bool expired_motion = motion_op && static_cast<int32_t>(now_ms - motion_session_deadline_ms_.load()) >= 0;
+    if (expired_motion &&
+        (op == "motor.setup" || op == "motor.write" || op == "motor.arm" ||
+         op == "stepper.setup" || op == "stepper.move" || op == "esc.setup" || op == "esc.arm" || op == "esc.write"))
+      return fail(response, "SESSION_REQUIRED", "Motion session expired before this request could be handled");
+    last_seen_ms_ = now_ms;
+    if (!expired_motion) motion_session_deadline_ms_.store(now_ms + kLeaseMs);
+  }
   if (op == "session.heartbeat") { data["lease_ms"] = kLeaseMs; return; }
   if (op == "device.restore_defaults") return dispatchRestore(args, response);
   if (op == "sd.release") return dispatchSd(op, args, response);
@@ -811,7 +830,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
   if (op.compare(0, 6, "pages.") == 0) return dispatchPages(op, args, response);
   if (op.compare(0, 6, "audio.") == 0) return dispatchAudio(op, args, response);
   if (op == "display.release") return dispatchDisplay(op, args, response);
-  if (dispatchPeripheral(op, args, response)) return;
+  if (dispatchMotion(op, args, response, now_ms) || dispatchPeripheral(op, args, response)) return;
   if (maintenance_) return fail(response, "MAINTENANCE_REQUIRED", "Hardware operations are disabled in maintenance");
   if (op.compare(0, 7, "camera.") == 0) return dispatchCamera(op, args, response);
   if (op == "ultrasonic.measure") return dispatchUltrasonic(args, response);
@@ -932,7 +951,7 @@ void DeviceCore::dispatch(JsonObjectConst request, JsonDocument& response, uint3
     }
     if (next == PinMode::Pwm) {
       size_t count = 0;
-      for (size_t p = 0; p < modes_.size(); ++p) if (p != static_cast<size_t>(pin) && modes_[p] == PinMode::Pwm) ++count;
+      for (size_t p = 0; p < pwm_.size(); ++p) if (p != static_cast<size_t>(pin) && pwm_[p].requested_hz) ++count;
       const size_t limit = display_.enabled && display_.backlight >= 0 ? 3 : 4;
       if (count >= limit) return fail(response, "RESOURCE_CONFLICT", "General PWM channels are exhausted; backlight reserves one channel");
       if (!pwmFrequencyAvailable(pin, frequency_hz))
@@ -1179,7 +1198,7 @@ bool DeviceCore::pwmFrequencyAvailable(int pin, int frequency_hz) const {
   std::array<int, kExtraPwmFrequencies> others{};
   size_t count = 0;
   for (size_t p = 0; p < pwm_.size(); ++p) {
-    if (p == static_cast<size_t>(pin) || modes_[p] != PinMode::Pwm) continue;
+    if (p == static_cast<size_t>(pin) || pwm_[p].requested_hz == 0) continue;
     const int hz = pwm_[p].requested_hz;
     if (hz == frequency_hz || reservedPwmFrequency(hz) ||
         std::find(others.begin(), others.end(), hz) != others.end()) continue;

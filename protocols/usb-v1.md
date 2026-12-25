@@ -62,6 +62,30 @@ ADC 需要普通输入，建议先用 `gpio.setup` 设置为 `input`。缺省 1 
 | ws2812.fill | rgb（3 个整数 0～255） | written（像素数）, physical_verified:false |
 | ws2812.release | {} | released:true，先送黑帧再归还 RMT 与 GPIO |
 
+## 基础机器人运动控制
+
+`device.info.capabilities` 中的 `motor`、`stepper`、`esc` 分别声明以下接口。操作需要本地控制会话，存于 RAM。配置时先检查整组 GPIO，成功后一直保持占用直到释放。电机与电调共用普通 PWM 通道和定时器预算。双板无线 v1 与固化 Program 的允许运动范围保持原规则。
+
+| op | args | data |
+|---|---|---|
+| motor.setup | `name,pwm_pin`，选择 `dir_pin` 或 `in1_pin,in2_pin`；可选 `enable_pin,enable_active_low,frequency,timeout_ms,reversal_ms` | `configured,frequency_hz,reversal_ms` 加状态 |
+| motor.write | `name,speed`，速度为 -100～100 整数、0 停止 | 电机状态 |
+| motor.stop / motor.arm / motor.status / motor.release | `name` | 电机状态或 `released:true` |
+| stepper.setup | `step_pin,dir_pin,enable_pin`；可选 `enable_active_low,max_speed,acceleration` | `configured` 加步进状态 |
+| stepper.move | `steps`，-200000～200000 的非零整数 | 步进状态，板端异步执行 |
+| stepper.stop / stepper.status / stepper.release | `{}` | 步进状态或 `released:true` |
+| esc.setup | `pin`；可选 `idle_us,max_us,arm_ms,timeout_ms` | `configured` 加 ESC 状态 |
+| esc.write | `throttle`，0～100 整数 | ESC 状态 |
+| esc.arm / esc.disarm / esc.status / esc.release | `{}` | ESC 状态或 `released:true` |
+
+直流电机支持两组。名称使用 1～24 个 ASCII 字符，以字母开头。频率支持 100～50000 Hz，默认 1000 Hz。超时为 50～6000 ms，默认 500 ms。换向时间为 5～1000 ms，默认 20 ms，实际等待至少覆盖原 PWM 周期。换向时撤下驱动，再从板端恢复目标方向。已停止的电机同向重启也等待旧 PWM 周期结束。回执含 `name,state,speed,requested_speed,physical_verified:false`，状态为 `idle,driving,restarting,reversing,timed_out,fault`。`motor.arm` 清除超时锁定并保持空闲。
+
+步进支持一路 STEP/DIR/EN。EN 默认低有效，`max_speed` 为 20～2000 步/秒，`acceleration` 为 10～10000 步/秒²，默认均为 400。进行中拒绝并发或排队移动，末步后的稳定间隔仍为 `moving`。回执含 `state,requested_steps,emitted_steps,physical_verified:false`，步数为带方向的已发脉冲计数，状态为 `idle,moving,completed,stopped,timed_out,fault`。
+
+ESC 支持一路 50 Hz 单向舵机式信号。`idle_us` 为 900～1500（默认 1000），`max_us` 为 1000～2200（默认 2000）且大于最低油门。`arm_ms` 为 500～5000（默认 2000），完成最低油门序列后才接受油门。`timeout_ms` 为 50～6000（默认 500）。回执含 `state,throttle,pulse_us,physical_verified:false`，状态为 `disarmed,arming,armed,timed_out,fault`，驱动故障时 `pulse_us` 为 null。
+
+电机非零速度和 ESC 非零油门分别由同一执行器的有效命令续期。心跳维持连接租约。板端执行器超时后撤下驱动或恢复最低油门，超时锁定报 `OUTPUT_GUARD_LATCHED`。步进进行中新的移动报 `DEVICE_BUSY`。参数、资源占用、驱动或清理失败分别报 `INVALID_ARGUMENT`、`RESOURCE_CONFLICT` 或 `HARDWARE_ERROR`。停止、租约失效、结束会话和维护入口会清理运动资源，清理失败保留相关占用以便重试。
+
 ## 脱机语音助手
 
 `device.info.capabilities.standalone_voice=true` 表示支持该扩展。原生 USB 提供两种操作。

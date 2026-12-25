@@ -3,6 +3,7 @@
 #include "audio_types.h"
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 class FakeHardware : public ai_maker::Hardware {
@@ -46,6 +47,13 @@ class FakeHardware : public ai_maker::Hardware {
   std::array<int, 49> digital{};
   std::array<double, 49> pwm{};
   std::array<int, 4> pwm_pins{{-1, -1, -1, -1}};
+  bool trace_motion = false;
+  std::vector<std::pair<int, double>> motion_writes;
+  int fail_pwm_pin = -1;
+  uint32_t pwm_write_delay_ms = 0;
+  size_t esc_idle_waits = 0;
+  ai_maker::StepperSpec stepper_spec;
+  ai_maker::StepperStatus stepper_status;
   std::array<int, 49> pulse{};
   std::array<ai_maker::PinMode, 49> modes{};
   bool display_active = false;
@@ -97,6 +105,7 @@ class FakeHardware : public ai_maker::Hardware {
     ++digital_writes;
     if (!output_ok) return false;
     digital[pin] = value;
+    if (trace_motion) motion_writes.emplace_back(pin, value);
     return true;
   }
   int readDigital(int pin) override { return digital[pin]; }
@@ -134,8 +143,10 @@ class FakeHardware : public ai_maker::Hardware {
   }
   int backlightChannelPwmPin() const override { return pwm_pins[ai_maker::kBacklightPwmChannel]; }
   bool writePwm(int pin, double duty, int) override {
-    if (!output_ok) return false;
+    if (!output_ok || pin == fail_pwm_pin) return false;
     pwm[pin] = duty;
+    clock_ms += pwm_write_delay_ms;
+    if (trace_motion) motion_writes.emplace_back(pin, duty);
     return true;
   }
   bool writeServo(int pin, int pulse_us) override {
@@ -144,6 +155,36 @@ class FakeHardware : public ai_maker::Hardware {
     pulse[pin] = pulse_us;
     return true;
   }
+  bool motionAvailable() const override { return true; }
+  bool cutMotionPwm(int pin) override {
+    pwm[pin] = 0;
+    return true;
+  }
+  bool startStepper(const ai_maker::StepperSpec& spec) override {
+    stepper_spec = spec;
+    stepper_status = {};
+    return configurePin(spec.enable_pin, ai_maker::PinMode::Output, spec.enable_active_low) &&
+           configurePin(spec.step_pin, ai_maker::PinMode::Output, 0) &&
+           configurePin(spec.dir_pin, ai_maker::PinMode::Output, 0);
+  }
+  bool moveStepper(int steps) override {
+    const bool enabled = writeDigital(stepper_spec.enable_pin, !stepper_spec.enable_active_low);
+    if (enabled) stepper_status = {ai_maker::StepperPhase::Moving, steps, 0};
+    return enabled;
+  }
+  bool stopStepper() override {
+    if (stepper_spec.enable_pin < 0) return true;
+    if (!writeDigital(stepper_spec.enable_pin, stepper_spec.enable_active_low)) return false;
+    if (stepper_status.phase == ai_maker::StepperPhase::Moving) stepper_status.phase = ai_maker::StepperPhase::Stopped;
+    return true;
+  }
+  bool releaseStepper() override {
+    if (!stopStepper()) return false;
+    stepper_spec = {};
+    return true;
+  }
+  ai_maker::StepperStatus stepperStatus() override { return stepper_status; }
+  void waitEscIdleFrames() override { ++esc_idle_waits; }
   bool peripheralsAvailable() const override { return true; }
   bool startPeripheral(ai_maker::PeripheralKind, const ai_maker::PeripheralSpec&) override { return peripheral_start_ok; }
   bool stopPeripheral(ai_maker::PeripheralKind kind, const ai_maker::PeripheralSpec&) override {

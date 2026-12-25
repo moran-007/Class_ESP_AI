@@ -17,6 +17,11 @@
 | [74_gpio_edges_and_pulse.py](74_gpio_edges_and_pulse.py) | 上拉按键消抖和边沿队列，也可测一个完整高／低脉冲。 |
 | [75_ir_receiver.py](75_ir_receiver.py) | IRremote 接收解码并打印遥控器按键字段。 |
 | [76_ws2812_strip.py](76_ws2812_strip.py) | 外接 1～60 颗 WS2812，演示整条填色和逐像素帧。 |
+| [77_dc_motor.py](77_dc_motor.py) | 显式启用短时有刷电机控制，演示有符号占空比和暂停换向，配置板端超时。 |
+| [78_stepper.py](78_stepper.py) | STEP/DIR/EN 步进驱动的有限步加减速与状态查询。 |
+| [79_esc.py](79_esc.py) | 传统单向 50 Hz PWM 电调的最低油门解锁与解除。接入前按实物设置脉宽并拆下桨叶。 |
+
+77～79 号示例默认显示用法，接线核对后用 `--run` 启用动作。 [运动控制接线与限制](../../docs/开发指南.md#基础机器人运动控制)
 
 [62 板端音频自检](62_autonomous_hardware_test.py) 将 I²S 提示音的参数保存到 Program。重新上电后由板端播放。 [单板整套测试](../../离线硬件测试/README.md)
 
